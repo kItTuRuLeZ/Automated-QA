@@ -133,6 +133,11 @@ function recordStaticResults(deps: PackageRouteDeps, run: ScanRun, pkg: CoursePa
       evidenceIds: [],
       executedAt: nowIso(),
     });
+    // A gap next to a worse result (for example slides not read beside words to review) is still recorded, never dropped.
+    const gap = list.find((i) => i.outcome === 'not_tested');
+    if (gap && worst.outcome !== 'not_tested') {
+      store.insertCheckResult({ id: newId<CheckResultId>(), runId: run.id, ruleId: ruleId as RuleId, outcome: 'not_tested', reason: gap.reason ?? 'state_unreachable', reasonDetail: gap.detail, durationMs: 0, evidenceIds: [], executedAt: nowIso() });
+    }
   }
   for (const i of issues) {
     if (i.outcome !== 'failed' && i.outcome !== 'needs_review') continue;

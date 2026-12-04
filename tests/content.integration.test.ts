@@ -124,6 +124,21 @@ describe('text checks', () => {
   });
 });
 
+describe('spelling and wording of a course scanned from a link', () => {
+  it('checks the visible text of a plain HTML course, once for the scan, and every result needs review', async () => {
+    const { findings, checks } = await scan('placeholder-text/');
+    expect(outcomes(checks, 'TXT-003')).toEqual(['needs_review']);
+    expect(of(findings, 'TXT-003').map((f) => f.title)).toEqual(expect.arrayContaining([expect.stringContaining('"ipsum"')]));
+    expect(of(findings, 'TXT-003').every((f) => f.type === 'heuristic_warning')).toBe(true);
+    expect(outcomes(checks, 'TXT-004')).toHaveLength(1);
+  });
+
+  it("reads every Storyline slide from the course's data, including slides the scan did not reach", async () => {
+    const { findings } = await scan('storyline-like/');
+    expect(of(findings, 'TXT-003').map((f) => f.title)).toEqual(['Possible misspelling: "speling" (Slide 2: Never reached)']);
+  });
+});
+
 describe('checks run on every explored state', () => {
   it('placeholder text revealed only by expanding a section is found during traversal, with the click in its repro steps', async () => {
     const hidden = await scan('hidden-placeholder/');

@@ -38,7 +38,8 @@ export const MAPPINGS: Mapping[] = [
   { caseId: 'STAT-03', rules: ['PKG-007'], engine: 'always', engineLabel: 'package file checks', scope: 'static' },
   { caseId: 'STAT-04', rules: ['PKG-008', 'PKG-009', 'PKG-011'], engine: 'always', engineLabel: 'package file checks', scope: 'static' },
   { caseId: 'STAT-05', rules: ['PKG-010'], engine: 'always', engineLabel: 'package file checks', scope: 'static' },
-  { caseId: 'STAT-06', rules: ['PKG-012', 'PKG-013'], engine: 'always', engineLabel: 'package file checks', scope: 'static' },
+  // Course text is read statically: from the package files, or from the course data behind a link (TXT-003/004).
+  { caseId: 'STAT-06', rules: ['PKG-012', 'PKG-013', 'TXT-003', 'TXT-004'], engine: 'always', engineLabel: 'course text checks', scope: 'static' },
 ];
 
 const matches = (ruleId: string, patterns: string[]): boolean => patterns.some((p) => (p.endsWith('*') ? ruleId.startsWith(p.slice(0, -1)) : ruleId === p));
@@ -101,7 +102,7 @@ export function deriveMappedExecutions(input: DeriveInput): Array<Omit<TestExecu
     if (mine.length === 0) {
       // The engine was on but produced nothing relevant. That is a gap, never a pass. Course types that never produce these results are not applicable.
       const notApplicable = m.engine === 'scorm' || scope === 'static';
-      out.push({ ...base, status: notApplicable ? 'not_applicable' : 'blocked', reason: m.engine === 'scorm' ? 'This course was not scanned as a SCORM package, so the test harness did not run.' : scope === 'static' ? 'Package file checks only apply to an uploaded course package.' : `No ${m.engineLabel} result was recorded for this case.`, scope, trace: [], startedAt: input.now(), finishedAt: input.now() });
+      out.push({ ...base, status: notApplicable ? 'not_applicable' : 'blocked', reason: m.engine === 'scorm' ? 'This course was not scanned as a SCORM package, so the test harness did not run.' : m.caseId === 'STAT-06' ? 'No course text result was recorded: the text checks run with the content checks, or on an uploaded package.' : scope === 'static' ? 'Package file checks only apply to an uploaded course package.' : `No ${m.engineLabel} result was recorded for this case.`, scope, trace: [], startedAt: input.now(), finishedAt: input.now() });
       continue;
     }
     const groups = new Map<string, CheckResult[]>();

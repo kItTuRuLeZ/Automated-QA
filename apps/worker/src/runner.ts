@@ -10,6 +10,7 @@ import { ENGINE_VERSION, recordRunLevelCases, runFunctionalTests } from './engin
 import { RunRecorder } from './recorder.js';
 import { Traversal, type TraversalOutput } from './engines/traversal.js';
 import { ContentChecks, type LinkAppearance } from './engines/content.js';
+import { type ScreenText, checkCourseText, visibleScreenText } from './engines/course-text.js';
 import { harnessInitScript, riseLmsBypassScript } from './adapters/scorm-harness.js';
 import { popupLaunchScript } from './adapters/popup-launch.js';
 import { BrandChecks } from './engines/brand.js';
@@ -249,8 +250,6 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     const excludeResourceTypes = [...(run.config.engines.media ? ['image', 'media'] : []), ...(run.config.engines.layout ? ['font'] : [])];
     const ctx: ProviderContext = { runId: run.id, config: run.config, budgets: run.config.budgets, viewport, signal: controller.signal, evidence: sink, page };
     const walkNotes: string[] = [];
-    // Problems opening the course itself (for example a Review 360 page that showed no course): reported in the scan's ending.
-    const openProblems: string[] = [];
     const contentErrors: string[] = [];
     if (isReview360Url(targetUrl)) {
       rec.stage('discovering', 'Opening the course inside the Review 360 page');
@@ -260,7 +259,11 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
         walkNotes.push(`Opened the course from its Review 360 page: ${inner}`);
         targetUrl = inner;
       } else {
-        openProblems.push(inner ? `The Review 360 page shows the course from ${inner}, which is outside this scan's allowed addresses.` : 'The Review 360 page did not show a course. The link may be wrong or removed, or the review may need you to sign in to Review 360.');
+        // Checking Articulate's own review page instead of the course would report results about the wrong thing: stop here.
+        const detail = inner ? `The Review 360 page shows the course from ${inner}, which is outside this scan's allowed addresses.` : 'The Review 360 page did not show a course. The link may be wrong or removed, or the review may need you to sign in to Review 360.';
+        persistCheckNotTested('state_unreachable', detail);
+        store.finishRun(run.id, { status: 'failed', reason: 'state_unreachable', detail });
+        return 'failed';
       }
     }
     const capture = new InitialCapture({ policy: deps.policy, targetUrl, blocked: () => blocked, excludeResourceTypes });
@@ -287,6 +290,9 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     const contentEngine = new ContentChecks();
     const contentOn = run.config.engines.links || run.config.engines.media || run.config.engines.content;
     const linkAppearances: LinkAppearance[] = [];
+    // Course text for the spelling check of a course scanned from a link (an uploaded package is checked from its files).
+    const textCheckOn = Boolean(run.config.engines.content) && run.config.target.kind !== 'package';
+    const screenTexts: ScreenText[] = [];
     const layoutEngine =
       run.config.engines.layout || run.config.engines.performance
         ? new LayoutChecks({
@@ -333,6 +339,10 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
           batches.push(r);
           linkAppearances.push(...r.links);
         });
+      }
+      // Rise and Storyline text is read from their course data at the end; the screen text is the fallback if that fails.
+      if (textCheckOn) {
+        await guarded(async () => void screenTexts.push({ where: state.lessonTitle || state.title || `Screen ${screenTexts.length + 1}`, text: await visibleScreenText(page) }));
       }
       if (run.config.engines.accessibility) await guarded(async () => void batches.push(await a11yEngine.checkState({ ...ctx, state }, state, repro, { skipReflow: nonResponsive ? 'Storyline output is a fixed-size stage that is not designed to reflow at narrow widths, so the 320 px reflow check does not apply.' : undefined })));
       if (run.config.engines.keyboard) await guarded(async () => void batches.push(await keyboardEngine.journey({ ...ctx, state }, state, repro)));
@@ -482,6 +492,28 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       linkCoverage = lr.coverage;
     }
 
+    // ---- course text: spelling and wording (once per run) ----
+    if (run.config.engines.content && run.config.target.kind === 'package') {
+      const detail = 'An uploaded package has its text checked from its files instead (PKG-012 and PKG-013).';
+      persistResults({ checks: (['TXT-003', 'TXT-004'] as const).map((id) => ({ ruleId: id as RuleId, outcome: 'not_applicable' as const, reasonDetail: detail, durationMs: 0, evidenceIds: [], executedAt: nowIso() })), findings: [] });
+    }
+    if (textCheckOn) {
+      // A spelling check that could not run is a gap the course text case must show, not "does not apply".
+      const notRun = (outcome: 'not_tested' | 'error', reason: ReasonCode, detail: string) =>
+        persistResults({ checks: (['TXT-003', 'TXT-004'] as const).map((id) => ({ ruleId: id as RuleId, outcome, reason, reasonDetail: detail, durationMs: 0, evidenceIds: [], executedAt: nowIso() })), findings: [] });
+      if (!pageUsable) notRun('not_tested', 'state_unreachable', 'The course could not be opened, so its text was not checked.');
+      else {
+        rec.stage('running', 'Checking spelling and wording');
+        try {
+          persistResults(await checkCourseText({ page, courseUrl: targetUrl, platform: out.platform, screens: screenTexts, inScope: (u) => deps.policy.inScope(new URL(u), run.config.scope).ok }));
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          contentErrors.push(`Spelling check failed: ${truncateLine((err as Error).message)}`);
+          notRun('error', 'engine_error', `The spelling check failed: ${truncateLine((err as Error).message)}`);
+        }
+      }
+    }
+
     // Mapped cases report what the engines above recorded; everything else with no automation joins the manual queue.
     const quick = !run.config.engines.functional && run.config.qaProfile === 'quick';
     if (run.config.engines.functional || quick) {
@@ -533,11 +565,10 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       status = 'failed';
       reason = out.navigationReason;
       detail = out.navigationReasonDetail || 'The initial page could not be loaded, so page checks were not run.';
-    } else if (out.outOfScope || budgetsReached.length || out.errors.length || traversalError || coverage.failedTransitions || contentErrors.length || viewportGaps || openProblems.length) {
+    } else if (out.outOfScope || budgetsReached.length || out.errors.length || traversalError || coverage.failedTransitions || contentErrors.length || viewportGaps) {
       status = 'partial';
-      reason = out.outOfScope ? 'out_of_scope' : budgetsReached[0] ?? (coverage.failedTransitions || viewportGaps || openProblems.length ? 'state_unreachable' : 'engine_error');
+      reason = out.outOfScope ? 'out_of_scope' : budgetsReached[0] ?? (coverage.failedTransitions || viewportGaps ? 'state_unreachable' : 'engine_error');
       const parts = [
-        ...openProblems,
         out.outOfScope ? 'The target redirected outside the scan scope.' : '',
         budgetsReached.length ? `The scan stopped at its limit for ${[...new Set(budgetsReached.map((b) => BUDGET_PLAIN[b] ?? b))].join(', ')}, so later screens were not checked.` : '',
         coverage.failedTransitions ? `The scan could not repeat ${coverage.failedTransitions === 1 ? 'one of its steps' : `${coverage.failedTransitions} of its steps`}, so ${coverage.failedTransitions === 1 ? 'a screen' : 'some screens'} may have been checked only in part.` : '',

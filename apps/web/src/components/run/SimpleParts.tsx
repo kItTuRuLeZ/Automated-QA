@@ -1,8 +1,6 @@
 import { useRef, useState } from 'react';
 import type { Severity } from '@cqa/shared';
 import { api, type RunComparisonView, type RunReport } from '../../api';
-import { ScreenshotViewer } from '../ScreenshotViewer';
-import { plainIssue, withoutRuleCodes } from '../detail-level';
 import { useLoader } from '../ui';
 
 type Issue = RunReport['issues'][number];
@@ -15,32 +13,6 @@ export const isLearnerBlocker = (i: Issue) => i.action === 'fix' && (i.priority 
 export function evidenceLabel(i: Pick<Issue, 'screenshotId' | 'screenshotKind'>): string {
   if (!i.screenshotId) return 'No screenshot was kept for this problem';
   return i.screenshotKind === 'element' ? 'The problem is outlined in red' : 'The whole screen where it was found (the problem is not outlined)';
-}
-
-/** The most important open problem, near the top: what it is, where, what to do, and its evidence. */
-export function TopIssue({ issue: i, where }: { issue: Issue; where: string }) {
-  return (
-    <section className="card top-issue" aria-labelledby="top-issue-h">
-      <div>
-        <p className="eyebrow">{isLearnerBlocker(i) ? 'Most important: blocks or misleads learners' : 'Most important open problem'}</p>
-        <h2 id="top-issue-h">
-          <span className={`badge ${i.action === 'fix' ? 'badge-fix' : 'badge-check'}`}>{i.action === 'fix' ? 'Fix' : 'Check by hand'}</span> <span className="badge badge-quiet">{SEVERITY_WORD[i.priority]}</span> {plainIssue(i.issue)}
-        </h2>
-        {where && <p className="muted">Where: {where}</p>}
-        <p>
-          <strong>What to do:</strong> {withoutRuleCodes(i.change)}
-        </p>
-        <p>
-          <a href={`#/findings/${i.findingId}`}>See the full finding and its evidence</a>
-        </p>
-      </div>
-      {i.screenshotId ? (
-        <ScreenshotViewer src={api.artifactUrl(i.screenshotId)} alt={`Screenshot: ${plainIssue(i.issue)}`} caption={evidenceLabel(i)} title={plainIssue(i.issue)} />
-      ) : (
-        <p className="muted evidence-none">{evidenceLabel(i)}</p>
-      )}
-    </section>
-  );
 }
 
 const SCORM_WORD: Record<string, string> = { passed: 'Works in the test', failed: 'Problem found', needs_review: 'Check by hand', not_tested: 'Not tested', not_applicable: 'Not applicable', error: 'Could not be checked' };

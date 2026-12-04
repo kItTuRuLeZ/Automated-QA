@@ -1,0 +1,1 @@
+window.globalProvideData('data', '{"scenes":[{"title":"Scene 1","slides":[{"id":"s1","title":"Welcome","html5url":"html5/data/js/s1.js"},{"id":"s2","title":"Never reached","html5url":"html5/data/js/s2.js"}]}]}');

@@ -232,25 +232,31 @@ describe('results', () => {
     await page.context().close();
   });
 
-  it('opens in a simple one-page view: a plain verdict, the course at a glance, problems by type, no tabs and no rule codes, with technical details one switch away', async () => {
+  it('opens in a simple one-page view: a plain verdict, a short Fix these list, the rest folded away, no tabs and no rule codes, with technical details one switch away', async () => {
     const report = await api<{ issues: Array<{ action: string; category?: string; status: string; technical: { ruleId: string } }> }>(`/api/runs/${seeded.runId}/report`);
     const page = await newPage(1366, 900, 'simple');
     await page.goto(`${origin}/#/runs/${seeded.runId}`);
     const verdict = page.locator('.simple-verdict h2');
     await visible(verdict);
     expect(await verdict.innerText()).toMatch(/^(Needs fixes|Needs your review|Looks good)( · .+)?$/);
+    // "Fix these" leads; the course facts, how the scan went and tracking open on demand.
+    const open = (i: { status: string }) => !['verified', 'accepted_risk', 'false_positive'].includes(i.status);
+    const note = (i: { category?: string; technical: { ruleId: string } }) => i.category === 'coverage' || /^COV-|^NET-00[23]$/.test(i.technical.ruleId);
+    const fix = report.issues.filter((i) => i.action === 'fix' && open(i) && !note(i)).length;
+    const fixHeading = page.getByRole('heading', { name: /^Fix these/ });
+    await visible(fixHeading);
+    // The same problem found by two checks is shown once, so the list can be shorter than the raw count, never longer.
+    const shown = Number(/· (\d+)/.exec(await fixHeading.innerText())?.[1] ?? 0);
+    expect(shown).toBeLessThanOrEqual(fix);
+    expect(shown > 0).toBe(fix > 0);
+    expect(await page.locator('.simple-facts dt', { hasText: 'Made with' }).isVisible()).toBe(false);
+    await page.getByRole('heading', { name: 'How the scan went' }).click();
     for (const fact of ['Made with', 'Tracking', 'reached', 'Not checked']) await visible(page.locator('.simple-facts dt', { hasText: fact }));
     await visible(page.getByRole('heading', { name: 'Played like a learner' }));
     // From the simple view a reviewer reaches tracking, the actions and the report download.
     await visible(page.getByRole('heading', { name: 'LMS tracking observed' }));
     await visible(page.getByRole('link', { name: 'Compare with an earlier scan' }));
     await visible(page.getByRole('button', { name: /^Download report/ }));
-    const top = page.locator('.top-issue');
-    if (await top.count()) await visible(top.getByRole('link', { name: 'See the full finding and its evidence' }));
-    const open = (i: { status: string }) => !['verified', 'accepted_risk', 'false_positive'].includes(i.status);
-    const note = (i: { category?: string; technical: { ruleId: string } }) => i.category === 'coverage' || /^COV-|^NET-00[23]$/.test(i.technical.ruleId);
-    const fix = report.issues.filter((i) => i.action === 'fix' && open(i) && !note(i)).length;
-    await visible(page.getByRole('button', { name: `To fix ${fix}` }));
     // One page: no tab bar and no step bar.
     expect(await page.getByRole('navigation', { name: 'Result sections' }).count()).toBe(0);
     // No rule codes or coverage statement in the simple view.

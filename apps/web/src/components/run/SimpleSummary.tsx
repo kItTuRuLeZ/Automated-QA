@@ -1,10 +1,9 @@
-import { useState } from 'react';
 import type { RunStatus, Severity } from '@cqa/shared';
 import { api, type RunReport } from '../../api';
 import type { CoverageSummary } from '../../api-qa';
 import { isOpenWork } from '../IssueStatus';
 import { ScreenshotViewer } from '../ScreenshotViewer';
-import { RunActions, SEVERITY_WORD, SinceLastVersion, TopIssue, TrackingCard, evidenceLabel, isLearnerBlocker } from './SimpleParts';
+import { RunActions, SEVERITY_WORD, SinceLastVersion, TrackingCard, evidenceLabel, isLearnerBlocker } from './SimpleParts';
 import { plainIssue, plainReason, plainScreenName, withoutRuleCodes } from '../detail-level';
 
 const ORDER: Severity[] = ['critical', 'high', 'medium', 'low', 'informational'];
@@ -129,29 +128,44 @@ export function verdictOf(status: RunStatus, fix: number, check: number, notChec
   return { tone: 'good', text: 'Looks good', detail: 'No problems were found in what the scan checked. A person should still do the manual checks.' };
 }
 
-const GROUP: Record<string, string> = {
-  accessibility: 'Accessibility',
-  keyboard: 'Keyboard',
-  layout: 'Layout and readability',
-  content: 'Text',
-  text: 'Text',
-  package: 'Course files',
-  media: 'Media',
-  links: 'Links',
-  network: 'Loading',
-  runtime: 'Errors',
-  navigation: 'Navigation',
-  functional: 'Interactions',
-  scorm: 'LMS tracking',
-  brand: 'Brand',
-  performance: 'Speed',
-};
-const groupOf = (i: Issue) => GROUP[i.category ?? ''] ?? 'Other';
 const PLATFORM: Record<string, string> = { rise: 'Articulate Rise', storyline: 'Articulate Storyline' };
 
+/** The first sentence, for a one-line reason. */
+export function firstSentence(text: string): string {
+  const m = /^.*?[.!?](?=\s|$)/.exec(text.trim());
+  return m ? m[0] : text.trim();
+}
+
+/** One problem: a one-line summary that opens to show what to do and its screenshot. */
+function ProblemRow({ issue: i, where, reason, blocker }: { issue: Issue; where?: string; reason?: string; blocker?: boolean }) {
+  return (
+    <details className="problem-row">
+      <summary>
+        {blocker && <span className="badge badge-fix">Blocks learners</span>}
+        <span className="badge badge-quiet">{SEVERITY_WORD[i.priority]}</span>
+        <span className="problem-title">{plainIssue(i.issue)}</span>
+        {where && <span className="problem-where">{where}</span>}
+        {reason && <span className="problem-where">{reason}</span>}
+      </summary>
+      <div className="problem-body">
+        <div>
+          <p>
+            <strong>What to do:</strong> {withoutRuleCodes(i.change)}
+          </p>
+          <p>
+            <a href={`#/findings/${i.findingId}`}>See the full details</a>
+          </p>
+        </div>
+        {i.screenshotId ? <ScreenshotViewer src={api.artifactUrl(i.screenshotId)} alt={`Screenshot: ${plainIssue(i.issue)}`} caption={evidenceLabel(i)} title={plainIssue(i.issue)} /> : <p className="muted">{evidenceLabel(i)}</p>}
+      </div>
+    </details>
+  );
+}
+
 /**
- * The whole result on one page, for course developers and reviewers: a verdict, the course at a glance, how the scan
- * went through it, and the problems grouped by type. Each problem opens to show its screenshot and what to do.
+ * The whole result on one page, for course developers and reviewers. It leads with a verdict and a short "Fix these"
+ * list. Things to check by hand are folded into one section, grouped by screen with a one-line reason. What was not
+ * checked and how the scan went sit behind sections that open on demand, so the page stays short.
  */
 export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId, baselineRunId, status, statusDetail, explored, recorded, coverage, unitNoun, report: r, onShowTechnical }: { runId: string; projectId: string; packageId?: string; baselineRunId?: string; status: RunStatus; statusDetail?: string; explored: boolean; recorded: boolean; coverage?: CoverageSummary; unitNoun?: { singular: string; plural: string }; report: RunReport; onShowTechnical: () => void; coverageUnavailable?: boolean }) {
   const list = actionable(r);
@@ -162,15 +176,9 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
   const checksNotRun = r.checkTotals.notTested + r.checkTotals.errors + (r.checkTotals.unsupported ?? 0) + (r.checkTotals.inconclusive ?? 0);
   const cov = { ...coverageFacts(recorded ? coverage : undefined, unitNoun ?? r.unitNoun, (r.lessons ?? []).filter((l) => l.visited).length), ...(coverageUnavailable ? { unavailable: true } : {}) };
   const v = verdictOf(status, fix, check, notChecked, { explored, coverage: cov, checksNotRun });
-  const [show, setShow] = useState<'all' | 'fix' | 'check'>('all');
-  const shown = list.filter((i) => show === 'all' || i.action === show);
-  // Learner blockers come first, then the rest by type.
-  const blockers = shown.filter(isLearnerBlocker);
-  const rest = shown.filter((i) => !isLearnerBlocker(i));
-  const groups = [
-    ...(blockers.length ? [{ name: 'Learner blockers', items: blockers }] : []),
-    ...[...new Set(rest.map(groupOf))].map((g) => ({ name: g, items: rest.filter((i) => groupOf(i) === g) })).sort((a, b) => b.items.filter((i) => i.action === 'fix').length - a.items.filter((i) => i.action === 'fix').length || b.items.length - a.items.length),
-  ];
+  // Fixes first, learner blockers at the top. Things to check by hand are grouped by the screen they are on.
+  const fixes = [...list.filter((i) => i.action === 'fix' && isLearnerBlocker(i)), ...list.filter((i) => i.action === 'fix' && !isLearnerBlocker(i))];
+  const checks = list.filter((i) => i.action === 'check');
   const blockerCount = list.filter(isLearnerBlocker).length;
   const missing = missingParts(cov, checksNotRun);
   const headline = v.tone === 'bad' && blockerCount ? `${v.text} · ${blockerCount} learner blocker${blockerCount === 1 ? '' : 's'}` : v.tone === 'review' && missing.length ? `${v.text} · ${missing[0]}` : v.text;
@@ -181,6 +189,7 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
   const tracking = r.scorm ? `SCORM ${r.scorm.version}` : r.package?.scormVersionDeclared ? `SCORM ${r.package.scormVersionDeclared}` : r.package ? 'None (web package)' : 'Not tested';
   const unitWord = cov.noun.singular.charAt(0).toUpperCase() + cov.noun.singular.slice(1);
   const where = (i: Issue) => (i.lesson ? `${unitWord} ${i.lesson.n} of ${i.lesson.of}: ${i.lesson.title}` : i.source === 'static' ? 'Course files' : i.screens.length ? plainScreenName(r.screens.find((s) => s.label === i.screens[0])?.title ?? '') : '');
+  const byScreen = [...new Set(checks.map((i) => where(i) || 'Whole course'))].map((name) => ({ name, items: checks.filter((i) => (where(i) || 'Whole course') === name) }));
 
   return (
     <div className="simple-results">
@@ -196,47 +205,112 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
 
       <RunActions runId={runId} projectId={projectId} packageId={packageId} canRetest={canRetest} />
 
-      {list[0] && <TopIssue issue={list[0]} where={where(list[0])} />}
-
-      <section className="card simple-facts" aria-label="The course at a glance">
-        <dl>
-          <div>
-            <dt>Made with</dt>
-            <dd>{PLATFORM[r.scan.platform ?? ''] ?? (r.package ? 'Web package' : 'Web page')}</dd>
-          </div>
-          <div>
-            <dt>Tracking</dt>
-            <dd>{tracking}</dd>
-          </div>
-          <div>
-            <dt>{Noun} reached</dt>
-            <dd>{!cov.recorded ? 'Not recorded' : cov.total === undefined ? `${cov.reached} · course total unknown` : `${cov.reached} of ${cov.total}`}</dd>
-          </div>
-          {cov.noun.singular !== 'screen' && (
-            <div>
-              <dt>Screens and views reached</dt>
-              <dd>{r.coverage.screensScanned}</dd>
-            </div>
-          )}
-          <div>
-            <dt>Checks passed</dt>
-            <dd>
-              {r.checkTotals.passed} of {r.checkTotals.passed + r.checkTotals.failed}
-            </dd>
-          </div>
-          <div>
-            <dt>Not checked</dt>
-            <dd>{notChecked}</dd>
-          </div>
-        </dl>
+      <section aria-labelledby="fix-h" className="simple-fix">
+        <h2 id="fix-h">Fix these {fixes.length > 0 && <span className="muted">· {fixes.length}</span>}</h2>
+        {fixes.length === 0 ? (
+          <p className="card muted">Nothing to fix was found in what the scan checked.</p>
+        ) : (
+          <ul className="problem-rows">
+            {fixes.map((i) => (
+              <li key={i.id}>
+                <ProblemRow issue={i} where={where(i)} blocker={isLearnerBlocker(i)} />
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
+
+      {checks.length > 0 && (
+        <section aria-labelledby="check-h" className="simple-check">
+          <details>
+            <summary>
+              <h2 id="check-h">
+                Check by hand <span className="muted">· {checks.length} on {plural(byScreen.length, 'screen', 'screens')}</span>
+              </h2>
+            </summary>
+            <p className="help">The scanner could not decide these. Each needs a quick look by a person.</p>
+            {byScreen.map((g) => (
+              <div key={g.name} className="problem-group">
+                <h3>
+                  {g.name} <span className="muted">· {g.items.length}</span>
+                </h3>
+                <ul className="problem-rows">
+                  {g.items.map((i) => (
+                    <li key={i.id}>
+                      <ProblemRow issue={i} reason={firstSentence(withoutRuleCodes(i.change))} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </details>
+        </section>
+      )}
 
       {baselineRunId && <SinceLastVersion runId={runId} baselineRunId={baselineRunId} />}
 
-      <TrackingCard report={r} />
+      {(notChecked > 0 || checksNotRun > 0) && (
+        <section className="card" aria-labelledby="notchecked-h">
+          <details>
+            <summary>
+              <h2 id="notchecked-h">Not checked</h2> {notChecked > 0 && <span className="muted">· {notChecked}</span>}
+            </summary>
+            <p>
+              The scan could not look at {notChecked} thing{notChecked === 1 ? '' : 's'}, for example a screen it could not reach or content drawn as a picture.
+              {checksNotRun > 0 ? ` ${checksNotRun} individual check${checksNotRun === 1 ? '' : 's'} could not run.` : ''} None of these count as passed.
+            </p>
+            {notCheckedItems.length > 0 && (
+              <ul>
+                {notCheckedItems.map((i) => (
+                  <li key={i.id}>
+                    {plainIssue(i.issue)}
+                    {where(i) ? <span className="muted"> · {where(i)}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
+        </section>
+      )}
 
-      <section className="card" aria-labelledby="played-h">
-        <h2 id="played-h">Played like a learner</h2>
+      <section className="card" aria-labelledby="howscan-h">
+        <details>
+          <summary>
+            <h2 id="howscan-h">How the scan went</h2>
+          </summary>
+          <div className="simple-facts" aria-label="The course at a glance">
+            <dl>
+              <div>
+                <dt>Made with</dt>
+                <dd>{PLATFORM[r.scan.platform ?? ''] ?? (r.package ? 'Web package' : 'Web page')}</dd>
+              </div>
+              <div>
+                <dt>Tracking</dt>
+                <dd>{tracking}</dd>
+              </div>
+              <div>
+                <dt>{Noun} reached</dt>
+                <dd>{!cov.recorded ? 'Not recorded' : cov.total === undefined ? `${cov.reached} · course total unknown` : `${cov.reached} of ${cov.total}`}</dd>
+              </div>
+              {cov.noun.singular !== 'screen' && (
+                <div>
+                  <dt>Screens and views reached</dt>
+                  <dd>{r.coverage.screensScanned}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Checks passed</dt>
+                <dd>
+                  {r.checkTotals.passed} of {r.checkTotals.passed + r.checkTotals.failed}
+                </dd>
+              </div>
+              <div>
+                <dt>Not checked</dt>
+                <dd>{notChecked}</dd>
+              </div>
+            </dl>
+          </div>
+          <h3>Played like a learner</h3>
         <p>
           {explored
             ? 'The scan opened the course in a browser and went through it the way a learner would, trying the buttons, tabs and other controls on each screen.'
@@ -286,87 +360,14 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
             </ol>
           </details>
         )}
-      </section>
-
-      <section aria-labelledby="problems-h">
-        <div className="simple-problems-head">
-          <h2 id="problems-h">Problems</h2>
-          <div className="chips" role="group" aria-label="Show">
-            {(
-              [
-                ['all', `All ${list.length}`],
-                ['fix', `To fix ${fix}`],
-                ['check', `To check ${check}`],
-              ] as const
-            ).map(([id, label]) => (
-              <button key={id} type="button" className={`chip${show === id ? ' on' : ''}`} aria-pressed={show === id} onClick={() => setShow(id)}>
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {groups.length === 0 && <p className="card muted">{list.length ? 'Nothing of this kind.' : 'No problems were found in what the scan checked.'}</p>}
-        {groups.map((g) => (
-          <div key={g.name} className="problem-group">
-            <h3>
-              {g.name} <span className="muted">· {g.items.length}</span>
-            </h3>
-            <ul className="problem-rows">
-              {g.items.map((i) => (
-                <li key={i.id}>
-                  <details className="problem-row">
-                    <summary>
-                      <span className={`badge ${i.action === 'fix' ? 'badge-fix' : 'badge-check'}`}>{i.action === 'fix' ? 'Fix' : 'Check by hand'}</span>
-                      <span className="badge badge-quiet">{SEVERITY_WORD[i.priority]}</span>
-                      <span className="problem-title">{plainIssue(i.issue)}</span>
-                      {where(i) && <span className="problem-where">{where(i)}</span>}
-                    </summary>
-                    <div className="problem-body">
-                      <div>
-                        <p>
-                          <strong>What to do:</strong> {withoutRuleCodes(i.change)}
-                        </p>
-                        <p>
-                          <a href={`#/findings/${i.findingId}`}>See the full details</a>
-                        </p>
-                      </div>
-                      {i.screenshotId ? <ScreenshotViewer src={api.artifactUrl(i.screenshotId)} alt={`Screenshot: ${plainIssue(i.issue)}`} caption={evidenceLabel(i)} title={plainIssue(i.issue)} /> : <p className="muted">{evidenceLabel(i)}</p>}
-                    </div>
-                  </details>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </section>
-
-      {(notChecked > 0 || checksNotRun > 0) && (
-        <section className="card" aria-labelledby="notchecked-h">
-          <h2 id="notchecked-h">Not checked</h2>
-          <p>
-            The scan could not look at {notChecked} thing{notChecked === 1 ? '' : 's'}, for example a screen it could not reach or content drawn as a picture.
-            {checksNotRun > 0 ? ` ${checksNotRun} individual check${checksNotRun === 1 ? '' : 's'} could not run.` : ''} None of these count as passed.
-          </p>
-          {notCheckedItems.length > 0 && (
-            <details>
-              <summary>What was not checked ({notCheckedItems.length})</summary>
-              <ul>
-                {notCheckedItems.map((i) => (
-                  <li key={i.id}>
-                    {plainIssue(i.issue)}
-                    {where(i) ? <span className="muted"> · {where(i)}</span> : null}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          <TrackingCard report={r} />
           <p>
             <button type="button" className="link-button" onClick={onShowTechnical}>
               Show the technical details
             </button>
           </p>
-        </section>
-      )}
+        </details>
+      </section>
 
       <p className="simple-more">
         {recorded && (

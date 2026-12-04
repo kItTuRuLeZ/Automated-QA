@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { captionText, checkPackageText, checkText, htmlToText, riseText } from '@cqa/core';
+import { captionText, checkPackageText, checkText, htmlToText, LINK_TEXT_RULES, riseText } from '@cqa/core';
 
 const of = (issues: ReturnType<typeof checkText>, id: string) => issues.filter((i) => i.ruleId === id);
 
@@ -71,9 +71,37 @@ describe('which text is read', () => {
     expect(words).toEqual(['Possible misspelling: "recieved" (captions v.vtt)', 'Possible misspelling: "welcom" (index.html)']);
   });
 
-  it('says Storyline text was not checked, rather than passing it', () => {
+  it('reads Storyline slide text from data.js and the slide files, under a wrapper folder', () => {
+    const provide = (name: string, data: unknown) => `window.globalProvideData('${name}', '${JSON.stringify(data).replace(/'/g, "\\'")}');`;
+    const { root, list } = dir({
+      'course/html5/data/js/data.js': provide('data', { scenes: [{ title: 'Scene 1', slides: [{ id: 's1', title: 'Welcome', html5url: 'html5/data/js/s1.js' }] }] }),
+      'course/html5/data/js/s1.js': provide('slide', { layers: [{ objects: [{ accText: 'Rectangle 3', vartext: { blocks: [{ spans: [{ text: 'the coarse is welcom' }] }] } }] }] }),
+    });
+    const words = checkPackageText(root, list, { tool: 'storyline', product: 'Storyline 360' }).filter((i) => i.ruleId === 'PKG-012').map((i) => i.title);
+    expect(words).toEqual(['Possible misspelling: "welcom" (Slide 1: Welcome)']);
+  });
+
+  it('reports slides it could not read as not tested, so the text check never passes on part of the course', () => {
+    const provide = (name: string, data: unknown) => `window.globalProvideData('${name}', '${JSON.stringify(data).replace(/'/g, "\'")}');`;
+    const { root, list } = dir({
+      'html5/data/js/data.js': provide('data', { scenes: [{ title: 'S', slides: [{ id: 's1', title: 'One', html5url: 'html5/data/js/s1.js' }, { id: 's2', title: 'Two', html5url: 'html5/data/js/missing.js' }] }] }),
+      'html5/data/js/s1.js': provide('slide', { layers: [{ objects: [{ vartext: { blocks: [{ spans: [{ text: 'All good here.' }] }] } }] }] }),
+    });
+    const r = checkPackageText(root, list, { tool: 'storyline', product: 'Storyline 360' });
+    const gaps = r.filter((i) => i.outcome === 'not_tested');
+    expect(gaps.map((i) => i.ruleId)).toEqual(['PKG-012', 'PKG-013']);
+    expect(gaps[0]!.detail).toContain('1 of 2 slides could not be read');
+    expect(gaps[0]!.detail).toContain('Slide 2: Two');
+  });
+
+  it('labels results with the link-scan rules when asked', () => {
+    const ids = checkText([{ where: 'p', text: 'the welcom page.Next' }], 'the page', LINK_TEXT_RULES).map((i) => i.ruleId);
+    expect(new Set(ids)).toEqual(new Set(['TXT-003', 'TXT-004']));
+  });
+
+  it('says Storyline text was not checked when its slide data is missing, rather than passing it', () => {
     const r = checkPackageText('.', [], { tool: 'storyline', product: 'Storyline 360' });
-    expect(r.map((i) => [i.ruleId, i.outcome, i.reason])).toEqual([['PKG-012', 'not_tested', 'not_implemented'], ['PKG-013', 'not_tested', 'not_implemented']]);
+    expect(r.map((i) => [i.ruleId, i.outcome, i.reason])).toEqual([['PKG-012', 'not_tested', 'state_unreachable'], ['PKG-013', 'not_tested', 'state_unreachable']]);
   });
 
   it('says so when no text was found', () => {

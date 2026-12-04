@@ -366,6 +366,32 @@ export const TEXT_RULES: readonly RuleDefinition[] = [
     evidenceCollected: ['Term', 'Preferred term', 'Context'],
     limitations: ['Context-dependent; no grammar or style review is claimed.'],
   }),
+  rule({
+    id: 'TXT-003',
+    name: 'Words are in the English dictionary',
+    category: 'content',
+    defaultFindingType: 'heuristic_warning',
+    defaultSeverity: 'low',
+    defaultConfidence: 'medium',
+    capability: 'heuristic',
+    phase: 2,
+    applicability: "Courses scanned from a link: Rise and Storyline course data (every lesson or slide), otherwise the visible text of reached screens",
+    evidenceCollected: ['Word, where it first appears, and suggestions'],
+    limitations: ['English (US) Hunspell dictionary; common British spellings are accepted. Words with capitals (names, acronyms) are not checked.', 'For courses other than Rise and Storyline, only reached screens are read, and text drawn on a canvas or in images is not.'],
+  }),
+  rule({
+    id: 'TXT-004',
+    name: 'Wording is consistent',
+    category: 'content',
+    defaultFindingType: 'heuristic_warning',
+    defaultSeverity: 'low',
+    defaultConfidence: 'medium',
+    capability: 'heuristic',
+    phase: 2,
+    applicability: 'The same course text as TXT-003',
+    evidenceCollected: ['Missing spaces after full stops', 'Terms written more than one way', 'Mixed straight and curly quotes'],
+    limitations: ['Line breaks between paragraphs are not counted as missing spaces. No grammar or style review is claimed.'],
+  }),
 ];
 
 /**
@@ -748,9 +774,9 @@ export const PACKAGE_RULES: readonly RuleDefinition[] = [
     defaultConfidence: 'medium',
     capability: 'heuristic',
     phase: 6,
-    applicability: 'Rise course data, plain HTML pages and caption files',
+    applicability: 'Rise course data, Storyline slide data, plain HTML pages and caption files',
     evidenceCollected: ["Word, where it first appears, and suggestions"],
-    limitations: ["English (US) Hunspell dictionary only. Words with capitals (names, acronyms) are not checked. Storyline slide text is not read."],
+    limitations: ["English (US) Hunspell dictionary; common British spellings are accepted. Words with capitals (names, acronyms) are not checked."],
   }),
   rule({
     id: 'PKG-013',
@@ -761,9 +787,9 @@ export const PACKAGE_RULES: readonly RuleDefinition[] = [
     defaultConfidence: 'medium',
     capability: 'heuristic',
     phase: 6,
-    applicability: 'Rise course data, plain HTML pages and caption files',
+    applicability: 'Rise course data, Storyline slide data, plain HTML pages and caption files',
     evidenceCollected: ["Missing spaces after full stops", "Terms written more than one way", "Mixed straight and curly quotes"],
-    limitations: ["Line breaks between paragraphs are not counted as missing spaces. Storyline slide text is not read."],
+    limitations: ["Line breaks between paragraphs are not counted as missing spaces."],
   }),
 ];
 

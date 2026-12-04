@@ -18,7 +18,7 @@ export const LINK_TEXT_RULES: TextRuleIds = { spelling: 'TXT-003', wording: 'TXT
 export interface TextIssue {
   ruleId: TextRuleId;
   outcome: 'passed' | 'needs_review' | 'not_tested' | 'not_applicable';
-  reason?: 'not_implemented';
+  reason?: 'not_implemented' | 'state_unreachable';
   title?: string;
   detail: string;
   paths?: string[];
@@ -203,19 +203,35 @@ export function storylineSlideText(slide: unknown, where: string): TextItem[] {
 }
 
 /** Text of a whole Storyline course from its data.js and slide files (read by `readFile`, relative to the course root). */
-export function storylineText(readFile: (rel: string) => string | undefined): { items: TextItem[]; slides: number; read: number } {
+export function storylineText(readFile: (rel: string) => string | undefined): { items: TextItem[]; slides: number; read: number; unread: string[] } {
   const dataSrc = readFile('html5/data/js/data.js');
   const slides = dataSrc ? storylineSlideList(decodeStorylineData(dataSrc)) : [];
   const items: TextItem[] = [];
+  const unread: string[] = [];
   let read = 0;
   slides.forEach((s, i) => {
+    const label = `Slide ${i + 1}: ${s.title}`;
     const src = readFile(s.file);
     const decoded = src ? decodeStorylineData(src) : undefined;
-    if (!decoded) return;
+    if (!decoded) {
+      unread.push(label);
+      return;
+    }
     read++;
-    items.push(...storylineSlideText(decoded, `Slide ${i + 1}: ${s.title}`));
+    items.push(...storylineSlideText(decoded, label));
   });
-  return { items, slides: slides.length, read };
+  return { items, slides: slides.length, read, unread };
+}
+
+/**
+ * Slides whose text could not be read are a gap, never a pass: one not-tested result per rule naming them, so the
+ * course text case cannot show as passed while part of the course was not read.
+ */
+export function unreadSlideIssues(ids: TextRuleIds, unread: readonly string[], total: number): TextIssue[] {
+  if (!unread.length) return [];
+  const names = unread.slice(0, 5).join('; ') + (unread.length > 5 ? `; and ${unread.length - 5} more` : '');
+  const detail = `The text of ${unread.length} of ${total} slides could not be read, so it was not checked: ${names}. Check those slides by hand.`;
+  return [ids.spelling, ids.wording].map((ruleId) => ({ ruleId, outcome: 'not_tested' as const, reason: 'state_unreachable' as const, title: `${unread.length} slides not read`, detail }));
 }
 
 /** Visible text of a plain HTML page. */
@@ -287,22 +303,22 @@ export function checkText(items: readonly TextItem[], source: string, ids: TextR
   for (const [i, [word, u]] of words.slice(0, MAX_SPELLING).entries()) {
     const suggestions = i < MAX_SUGGESTED && word.length <= 15 ? spell.suggest(word).slice(0, 3) : [];
     issues.push({
-      ruleId: 'PKG-012',
+      ruleId: ids.spelling,
       outcome: 'needs_review',
       title: `Possible misspelling: "${word}" (${u.where})`,
       detail: `"${word}" is not in the English dictionary${suggestions.length ? `. Did you mean ${suggestions.map((s) => `"${s}"`).join(', ')}?` : ', and no close word was found; it may be a trade term.'} Found ${u.count} time(s), first in ${u.where}: "${u.context}". If it is right, mark it "Not a real issue".`,
     });
   }
-  if (words.length > MAX_SPELLING) issues.push({ ruleId: 'PKG-012', outcome: 'needs_review', title: `${words.length - MAX_SPELLING} more words not in the dictionary`, detail: `Only the ${MAX_SPELLING} rarest are listed.` });
-  if (!words.length) issues.push({ ruleId: 'PKG-012', outcome: 'passed', detail: `Every lower-case word in ${items.length} text item(s) from ${source} is in the English (US) dictionary. Words with capitals (names, acronyms) are not checked.` });
+  if (words.length > MAX_SPELLING) issues.push({ ruleId: ids.spelling, outcome: 'needs_review', title: `${words.length - MAX_SPELLING} more words not in the dictionary`, detail: `Only the ${MAX_SPELLING} rarest are listed.` });
+  if (!words.length) issues.push({ ruleId: ids.spelling, outcome: 'passed', detail: `Every lower-case word in ${items.length} text item(s) from ${source} is in the English (US) dictionary. Words with capitals (names, acronyms) are not checked.` });
 
-  // PKG-013: missing space after a full stop, a term written two ways, mixed quote styles.
+  // Wording (PKG-013 / TXT-004): missing space after a full stop, a term written two ways, mixed quote styles.
   const wording: TextIssue[] = [];
   for (const it of items) {
     for (const m of it.text.matchAll(/([a-z]{2,})([.!?])([A-Z][a-z]+)/g)) {
       const before = it.text.slice(Math.max(0, m.index! - 30), m.index!);
       if (/[@/]|www\.|https?:\S*$/i.test(before) || /^(com|org|net|gov|edu|html?|js|pdf)/i.test(m[3]!)) continue;
-      wording.push({ ruleId: 'PKG-013', outcome: 'needs_review', title: `Missing space after "${m[2]}" (${it.where})`, detail: `"${m[1]}${m[2]}${m[3]}" in ${it.where}: "${snippet(it.text, m.index!, m[0].length)}".` });
+      wording.push({ ruleId: ids.wording, outcome: 'needs_review', title: `Missing space after "${m[2]}" (${it.where})`, detail: `"${m[1]}${m[2]}${m[3]}" in ${it.where}: "${snippet(it.text, m.index!, m[0].length)}".` });
     }
   }
   const forms = new Map<string, Map<string, { n: number; shown: string }>>();
@@ -324,26 +340,47 @@ export function checkText(items: readonly TextItem[], source: string, ids: TextR
     if (f.size < 2) continue;
     const list = [...f.values()].sort((a, b) => b.n - a.n);
     const shown = list.map((x) => `"${x.shown}" (${x.n}×)`).join(' vs ');
-    wording.push({ ruleId: 'PKG-013', outcome: 'needs_review', title: `Same term written ${list.length} ways: ${shown}`, detail: `The term appears as ${shown}. Pick one spelling and use it throughout.` });
+    wording.push({ ruleId: ids.wording, outcome: 'needs_review', title: `Same term written ${list.length} ways: ${shown}`, detail: `The term appears as ${shown}. Pick one spelling and use it throughout.` });
   }
   const curly = items.filter((i) => /[‘’“”]/.test(i.text));
   const straight = items.filter((i) => /[A-Za-z]'[A-Za-z]|"[A-Za-z]/.test(i.text));
   if (curly.length && straight.length) {
-    wording.push({ ruleId: 'PKG-013', outcome: 'needs_review', title: 'Straight and curly quotes are mixed', detail: `${curly.length} text item(s) use curly quotes or apostrophes and ${straight.length} use straight ones, for example ${straight[0]!.where}: "${straight[0]!.text.slice(0, 80)}". Pick one style.` });
+    wording.push({ ruleId: ids.wording, outcome: 'needs_review', title: 'Straight and curly quotes are mixed', detail: `${curly.length} text item(s) use curly quotes or apostrophes and ${straight.length} use straight ones, for example ${straight[0]!.where}: "${straight[0]!.text.slice(0, 80)}". Pick one style.` });
   }
   if (wording.length) issues.push(...wording.slice(0, 60));
-  else issues.push({ ruleId: 'PKG-013', outcome: 'passed', detail: `No missing spaces after full stops, no term written two ways, and one quote style, in ${items.length} text item(s) from ${source}.` });
+  else issues.push({ ruleId: ids.wording, outcome: 'passed', detail: `No missing spaces after full stops, no term written two ways, and one quote style, in ${items.length} text item(s) from ${source}.` });
   return issues;
 }
 
-export function checkPackageText(root: string, files: ReadonlyArray<{ rel: string; bytes: number }>, tool?: { tool: string; product: string; courseData?: unknown }): TextIssue[] {
-  if (tool?.tool === 'storyline') {
-    const note = 'Storyline keeps slide text inside its player data, which this check does not read. Check spelling in Storyline itself.';
-    return [{ ruleId: 'PKG-012', outcome: 'not_tested', reason: 'not_implemented', detail: note }, { ruleId: 'PKG-013', outcome: 'not_tested', reason: 'not_implemented', detail: note }];
-  }
+export type PackageTextIssue = TextIssue & { ruleId: 'PKG-012' | 'PKG-013' };
+export function checkPackageText(root: string, files: ReadonlyArray<{ rel: string; bytes: number }>, tool?: { tool: string; product: string; courseData?: unknown }): PackageTextIssue[] {
   let items: TextItem[] = [];
   let source = '';
-  if (tool?.courseData !== undefined) {
+  let gaps: TextIssue[] = [];
+  if (tool?.tool === 'storyline') {
+    // data.js may sit below a wrapper folder; slide paths in it are relative to the folder that holds html5/.
+    const dataRel = files.find((f) => /(^|\/)html5\/data\/js\/data\.js$/i.test(f.rel))?.rel;
+    const base = dataRel ? dataRel.slice(0, dataRel.length - 'html5/data/js/data.js'.length) : '';
+    const sl = dataRel
+      ? storylineText((rel) => {
+          try {
+            const full = path.resolve(root, base + rel);
+            return full.startsWith(path.resolve(root) + path.sep) ? readFileSync(full, 'utf8') : undefined;
+          } catch {
+            return undefined;
+          }
+        })
+      : { items: [], slides: 0, read: 0, unread: [] as string[] };
+    if (!sl.read) {
+      const note = dataRel
+        ? `Storyline's slide data (${dataRel}) could not be read, so the slide text was not checked. Check spelling in Storyline itself.`
+        : 'No Storyline slide data (html5/data/js/data.js) was found, so the slide text was not checked. Check spelling in Storyline itself.';
+      return [{ ruleId: 'PKG-012', outcome: 'not_tested', reason: 'state_unreachable', detail: note }, { ruleId: 'PKG-013', outcome: 'not_tested', reason: 'state_unreachable', detail: note }];
+    }
+    items = sl.items;
+    source = `Storyline's slide data (${sl.read} of ${sl.slides} slides)`;
+    gaps = unreadSlideIssues(PACKAGE_TEXT_RULES, sl.unread, sl.slides);
+  } else if (tool?.courseData !== undefined) {
     items = riseText(tool.courseData);
     source = `${tool.product}'s course data`;
   } else {
@@ -368,5 +405,6 @@ export function checkPackageText(root: string, files: ReadonlyArray<{ rel: strin
     const note = `No course text was found in ${source || 'the package'}, so there was nothing to spell-check.`;
     return [{ ruleId: 'PKG-012', outcome: 'not_applicable', detail: note }, { ruleId: 'PKG-013', outcome: 'not_applicable', detail: note }];
   }
-  return checkText(items, source);
+  // PACKAGE_TEXT_RULES only gives PKG-012 and PKG-013.
+  return [...checkText(items, source, PACKAGE_TEXT_RULES), ...gaps] as PackageTextIssue[];
 }

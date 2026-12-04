@@ -73,6 +73,8 @@ const OWN: Record<string, PlainText & { keepTitle?: boolean }> = {
   'MED-005': { issue: '', keepTitle: true, change: 'Compress or resize the file unless its size is needed.' },
   'TXT-001': { issue: '', keepTitle: true, change: 'Replace or remove this text before release.' },
   'TXT-002': { issue: '', keepTitle: true, change: 'Use the preferred wording if the context allows.' },
+  'TXT-003': { issue: '', keepTitle: true, change: 'Correct the word, or mark it "Not a real issue" if it is spelled as intended.' },
+  'TXT-004': { issue: '', keepTitle: true, change: 'Pick one form and use it throughout the course.' },
   'A11Y-008': { issue: 'Content needs sideways scrolling on a narrow screen', change: 'Make the layout fit a 320 px wide screen, or confirm the wide content is exempt (for example a data table).' },
   'KBD-001': { issue: 'Keyboard users get stuck here', change: 'Let the Tab key move past this component, or provide a key (such as Escape) that releases focus.' },
   'KBD-002': { issue: 'The keyboard focus is hard to see', change: 'Add a clear, visible outline for elements that have keyboard focus.' },
