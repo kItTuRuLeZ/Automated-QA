@@ -3,11 +3,18 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 
 /**
- * Static spelling and wording checks on the course's own text (PKG-012, PKG-013). Text comes from Rise's course data
- * (every lesson, reached or not) or from a plain HTML package's pages. Storyline keeps slide text inside its player
- * data, which is not read here. Every result needs review: a dictionary does not know product names or trade terms.
+ * Static spelling and wording checks on the course's own text: PKG-012 and PKG-013 for uploaded packages, TXT-003 and
+ * TXT-004 for courses scanned from a link. Text comes from Rise's course data (every lesson, reached or not, including
+ * blocks built on Rise's newer canvas), from Storyline's slide data (every slide, reached or not), or from the pages
+ * of a plain HTML course. Every result needs review: a dictionary does not know product names or trade terms.
  */
-export type TextRuleId = 'PKG-012' | 'PKG-013';
+export type TextRuleId = 'PKG-012' | 'PKG-013' | 'TXT-003' | 'TXT-004';
+export interface TextRuleIds {
+  spelling: TextRuleId;
+  wording: TextRuleId;
+}
+export const PACKAGE_TEXT_RULES: TextRuleIds = { spelling: 'PKG-012', wording: 'PKG-013' };
+export const LINK_TEXT_RULES: TextRuleIds = { spelling: 'TXT-003', wording: 'TXT-004' };
 export interface TextIssue {
   ruleId: TextRuleId;
   outcome: 'passed' | 'needs_review' | 'not_tested' | 'not_applicable';

@@ -3,13 +3,15 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { type Browser, type LaunchOptions, chromium } from 'playwright';
 import type { BrowserInfo, CheckResult, CheckResultId, CourseState, CoverageSummary, EngineResult, Evidence, EvidenceId, EvidenceSink, Finding, FindingId, ProviderContext, ReasonCode, RuleId, RunStatus, ScanRun } from '@cqa/shared';
-import { DEFAULT_LAYOUT_SETTINGS, MAPPINGS, applyRetestOutcome, type ArtifactStore, type Logger, type NetworkPolicy, QaStore, TRAVERSAL_RULES, type Store, deriveMappedExecutions, newId, nowIso, rulesForEngines, seedStarterLibrary, setUploadCourses, unitsFromPackage } from '@cqa/core';
+import { DEFAULT_LAYOUT_SETTINGS, MAPPINGS, applyRetestOutcome, type ArtifactStore, type Logger, type NetworkPolicy, QaStore, TRAVERSAL_RULES, type Store, deriveMappedExecutions, isReview360Url, newId, nowIso, rulesForEngines, seedStarterLibrary, setUploadCourses, unitsFromPackage } from '@cqa/core';
+import { findReview360Course } from './adapters/review360.js';
 import { createHash } from 'node:crypto';
 import { ENGINE_VERSION, recordRunLevelCases, runFunctionalTests } from './engines/functional.js';
 import { RunRecorder } from './recorder.js';
 import { Traversal, type TraversalOutput } from './engines/traversal.js';
 import { ContentChecks, type LinkAppearance } from './engines/content.js';
 import { harnessInitScript, riseLmsBypassScript } from './adapters/scorm-harness.js';
+import { popupLaunchScript } from './adapters/popup-launch.js';
 import { BrandChecks } from './engines/brand.js';
 import { runScormScenarios } from './engines/scorm.js';
 import { LinkChecker } from './engines/links.js';
@@ -47,8 +49,13 @@ export interface WorkerDeps {
   heartbeatMs?: number;
 }
 
-/** Chromium flags that keep traffic inside the egress proxy. The sandbox stays enabled. */
-export const CHROMIUM_ARGS = ['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp'];
+/**
+ * Chromium flags that keep traffic inside the egress proxy (the sandbox stays enabled), plus one that lets
+ * course media start without a click. A learner has always clicked something (a launch button, Next) before
+ * a course plays its narration or intro video; the scanner's clicks are not counted as that by Chromium, so
+ * without this flag a course whose Next waits for a video to end stays locked on its first screen.
+ */
+export const CHROMIUM_ARGS = ['--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp', '--autoplay-policy=no-user-gesture-required'];
 
 /**
  * Launch options for scan browsers: sandbox on, all traffic through the
@@ -104,7 +111,8 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
   const { store, log } = deps;
   const leaseMs = deps.leaseMs ?? 30_000;
   const heartbeatMs = deps.heartbeatMs ?? 1_000;
-  const targetUrl = store.getRunTargetUrl(run.id)!;
+  // The address the person gave. For a Review 360 review page it becomes the course frame's address once the page shows it.
+  let targetUrl = store.getRunTargetUrl(run.id)!;
   const controller = new AbortController();
   const abort = (reason: AbortReason) => {
     if (!controller.signal.aborted) controller.abort(reason);
@@ -213,6 +221,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     // tsx/esbuild may wrap serialized functions with a `__name` helper; define a no-op so page.evaluate works.
     await context.addInitScript({ content: 'globalThis.__name ??= (fn) => fn;' });
     await context.addInitScript({ content: riseLmsBypassScript() });
+    await context.addInitScript({ content: popupLaunchScript() });
     // axe-core is injected into every frame before page scripts run (also works under a restrictive CSP).
     if (run.config.engines.accessibility) await context.addInitScript({ content: axeSource() });
     // SCORM packages get a test API in the exploring browser too, so the course behaves as it would in an LMS while it is clicked through.
@@ -239,6 +248,21 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     // Images and media failures are reported with element context by MED-001/MED-002 instead of RUN-004.
     const excludeResourceTypes = [...(run.config.engines.media ? ['image', 'media'] : []), ...(run.config.engines.layout ? ['font'] : [])];
     const ctx: ProviderContext = { runId: run.id, config: run.config, budgets: run.config.budgets, viewport, signal: controller.signal, evidence: sink, page };
+    const walkNotes: string[] = [];
+    // Problems opening the course itself (for example a Review 360 page that showed no course): reported in the scan's ending.
+    const openProblems: string[] = [];
+    const contentErrors: string[] = [];
+    if (isReview360Url(targetUrl)) {
+      rec.stage('discovering', 'Opening the course inside the Review 360 page');
+      const inner = await findReview360Course(page, targetUrl, run.config.budgets.navigationTimeoutMs);
+      stopIfAborted();
+      if (inner && deps.policy.inScope(new URL(inner), run.config.scope).ok) {
+        walkNotes.push(`Opened the course from its Review 360 page: ${inner}`);
+        targetUrl = inner;
+      } else {
+        openProblems.push(inner ? `The Review 360 page shows the course from ${inner}, which is outside this scan's allowed addresses.` : 'The Review 360 page did not show a course. The link may be wrong or removed, or the review may need you to sign in to Review 360.');
+      }
+    }
     const capture = new InitialCapture({ policy: deps.policy, targetUrl, blocked: () => blocked, excludeResourceTypes });
     const out = await capture.capture(ctx);
     // A navigation that failed because the browser itself went away is a browser failure, not a course that would not load.
@@ -263,7 +287,6 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     const contentEngine = new ContentChecks();
     const contentOn = run.config.engines.links || run.config.engines.media || run.config.engines.content;
     const linkAppearances: LinkAppearance[] = [];
-    const contentErrors: string[] = [];
     const layoutEngine =
       run.config.engines.layout || run.config.engines.performance
         ? new LayoutChecks({
@@ -436,6 +459,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
             const c = await browser!.newContext({ viewport: { width: viewport.width, height: viewport.height }, deviceScaleFactor: viewport.deviceScaleFactor, isMobile: viewport.isMobile, hasTouch: viewport.hasTouch, serviceWorkers: 'block', acceptDownloads: false });
             await c.addInitScript({ content: 'globalThis.__name ??= (fn) => fn;' });
             await c.addInitScript({ content: riseLmsBypassScript() });
+            await c.addInitScript({ content: popupLaunchScript() });
             if (run.config.engines.scorm && run.config.scorm) await c.addInitScript({ content: harnessInitScript({ version: run.config.scorm.version, learner: { id: 'cqa-test-learner', name: 'Test Learner' }, restore: {}, entry: 'ab-initio', launchData: run.config.scorm.launchData, masteryScore: run.config.scorm.masteryScore, priorTotalSeconds: 0 }) });
             return c;
           },
@@ -496,7 +520,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       budgetsReached,
       blockedRequests: new Set(blocked.filter((b) => b.host).map((b) => b.url)).size,
       platform: out.platform,
-      ...(traversal?.walkAids?.length ? { walkAids: traversal.walkAids } : {}),
+      ...(traversal?.walkAids?.length || walkNotes.length ? { walkAids: [...walkNotes, ...(traversal?.walkAids ?? [])] } : {}),
     };
 
     // Screens that could not be reached again at another viewport leave that viewport only partly checked.
@@ -509,10 +533,11 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       status = 'failed';
       reason = out.navigationReason;
       detail = out.navigationReasonDetail || 'The initial page could not be loaded, so page checks were not run.';
-    } else if (out.outOfScope || budgetsReached.length || out.errors.length || traversalError || coverage.failedTransitions || contentErrors.length || viewportGaps) {
+    } else if (out.outOfScope || budgetsReached.length || out.errors.length || traversalError || coverage.failedTransitions || contentErrors.length || viewportGaps || openProblems.length) {
       status = 'partial';
-      reason = out.outOfScope ? 'out_of_scope' : budgetsReached[0] ?? (coverage.failedTransitions || viewportGaps ? 'state_unreachable' : 'engine_error');
+      reason = out.outOfScope ? 'out_of_scope' : budgetsReached[0] ?? (coverage.failedTransitions || viewportGaps || openProblems.length ? 'state_unreachable' : 'engine_error');
       const parts = [
+        ...openProblems,
         out.outOfScope ? 'The target redirected outside the scan scope.' : '',
         budgetsReached.length ? `The scan stopped at its limit for ${[...new Set(budgetsReached.map((b) => BUDGET_PLAIN[b] ?? b))].join(', ')}, so later screens were not checked.` : '',
         coverage.failedTransitions ? `The scan could not repeat ${coverage.failedTransitions === 1 ? 'one of its steps' : `${coverage.failedTransitions} of its steps`}, so ${coverage.failedTransitions === 1 ? 'a screen' : 'some screens'} may have been checked only in part.` : '',

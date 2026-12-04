@@ -49,7 +49,8 @@ export const DEFAULT_BUDGETS: ScanBudgets = {
   actionTimeoutMs: 10_000,
   maxRedirects: 10,
   maxResponseBytes: 50 * 1024 * 1024,
-  maxTotalBytes: 200 * 1024 * 1024,
+  // A safety net, not a cut-off: courses ship large GIFs and videos (an 81 MB GIF stopped a real scan at the old 200 MB).
+  maxTotalBytes: 1024 * 1024 * 1024,
   maxDownloads: 0,
   concurrency: 1,
   maxLinkChecks: 200,

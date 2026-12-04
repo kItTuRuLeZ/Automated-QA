@@ -4,6 +4,7 @@ import type { Annotator } from './annotate.js';
 import { type NewCheck, type NewFinding, check, truncate } from './helpers.js';
 import type { LayoutChecks } from './layout.js';
 import type { ReplayPath } from './traversal.js';
+import { popupLaunchScript } from '../adapters/popup-launch.js';
 
 const LAYOUT_RULES = ['LAY-001', 'LAY-002', 'LAY-003', 'LAY-004', 'LAY-005'] as const;
 const STEP_TIMEOUT_MS = 4_000;
@@ -59,6 +60,8 @@ async function passFor(input: ViewportPassInput, v: Viewport, selected: ReplayPa
   });
   try {
     await context.addInitScript({ content: 'globalThis.__name ??= (fn) => fn;' });
+    // Replayed steps go through the same launch page as the main walk, so its pop-up opens in this window too.
+    await context.addInitScript({ content: popupLaunchScript() });
     const page = await context.newPage();
     for (const r of selected) {
       if (ctx.signal.aborted) throw new Error('aborted');

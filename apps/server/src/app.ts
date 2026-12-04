@@ -11,7 +11,7 @@ import { registerQaRoutes } from './qa-routes.js';
 import { buildHtmlReport } from './export/html.js';
 import { buildQaTables } from './export/qa-tables.js';
 import { renderPdf } from './export/pdf.js';
-import { ACCESSIBILITY_DISCLAIMER, MANUAL_REVIEW_CHECKLIST, type ArtifactStore, CreateProjectInput, UpdateProjectInput, CreateScanInput, type NetworkPolicy, type Store, buildScanConfig, defaultScopeFor, isOpaqueId, allRules } from '@cqa/core';
+import { REVIEW360_CONTENT_ORIGIN, isReview360Url, ACCESSIBILITY_DISCLAIMER, MANUAL_REVIEW_CHECKLIST, type ArtifactStore, CreateProjectInput, UpdateProjectInput, CreateScanInput, type NetworkPolicy, type Store, buildScanConfig, defaultScopeFor, isOpaqueId, allRules } from '@cqa/core';
 
 export interface AppOptions {
   store: Store;
@@ -190,11 +190,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       viewports: input.viewports ? viewportsByName(input.viewports) : fromProfile?.viewportNames.length ? viewportsByName(fromProfile.viewportNames) : undefined,
       perf: fromProfile && Object.keys(fromProfile.perf).length ? fromProfile.perf : undefined,
       profile: fromProfile?.snapshot,
-      maxStates: input.maxStates,
-      maxDepth: input.maxDepth,
+      // A walk-through scan of a link gets the same room as an uploaded course: 100 screens unless the person chose otherwise.
+      maxStates: input.maxStates ?? (input.functional ? 100 : undefined),
+      maxDepth: input.maxDepth ?? (input.functional ? 11 : undefined),
       terminology: input.terminology?.length ? input.terminology : fromProfile?.terminology,
       textExclusions: input.textExclusions?.length ? input.textExclusions : fromProfile?.textExclusions,
     });
+    // Courses that wait for narration before Next opens need far more than five minutes. Like uploaded courses, the limit is a safety net (45 minutes), not a cut-off.
+    if (input.functional || input.explore !== false) config.budgets.maxRuntimeMs = input.functional ? 45 * 60_000 : 15 * 60_000;
+    // A Review 360 review page shows the course in a frame served from Articulate's content host; the scan opens that frame, so it is in scope.
+    if (isReview360Url(target.url)) config.scope.allowedOrigins = [...new Set([...config.scope.allowedOrigins, REVIEW360_CONTENT_ORIGIN])];
     // Pre-check scope and resolved destination; denied targets are never queued.
     const decision = await policy.validateTarget(target.url.toString(), config.scope);
     if (!decision.ok) return reply.code(422).send({ error: decision.detail, reason: decision.reason, ruleId: 'NET-001' });

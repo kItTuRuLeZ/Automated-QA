@@ -18,6 +18,7 @@ export * from './profile.js';
 export * from './backup.js';
 export * from './retention.js';
 export * from './net/local-targets.js';
+export * from './review360.js';
 export * from './package/archive.js';
 export * from './package/inspect.js';
 export * from './package/authoring.js';
