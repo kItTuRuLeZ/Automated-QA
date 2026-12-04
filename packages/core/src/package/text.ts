@@ -92,16 +92,130 @@ export function riseText(course: unknown): TextItem[] {
       } else walk(v, where, depth + 1);
     }
   };
-  const c = (course ?? {}) as { title?: unknown; description?: unknown; lessons?: unknown[] };
+  const c = (course ?? {}) as { title?: unknown; description?: unknown; lessons?: unknown[]; mondrian?: { items?: Record<string, unknown> } };
   add('Course cover', c.title);
   add('Course cover', c.description);
+  const lessonOfBlockument = new Map<string, string>();
   for (const [i, lesson] of (Array.isArray(c.lessons) ? c.lessons : []).entries()) {
     const l = lesson as { title?: unknown; items?: unknown; type?: unknown };
     const where = `Lesson ${i + 1}: ${typeof l.title === 'string' ? htmlToText(l.title) : '(untitled)'}`;
     add(where, l.title);
     walk(l.items, where, 0);
+    for (const b of Array.isArray(l.items) ? l.items : []) {
+      const id = (b as { blockumentId?: unknown }).blockumentId;
+      if (typeof id === 'string') lessonOfBlockument.set(id, where);
+    }
+  }
+  // Blocks built on Rise's newer canvas keep their text outside the lesson list, in course.mondrian.items, as
+  // rich-text documents (one per element and state) plus alt text. Without these most of a modern course is unread.
+  for (const raw of Object.values(c.mondrian?.items ?? {})) {
+    const it = raw as { blockumentId?: unknown; removed?: unknown; states?: Record<string, { text?: { json?: unknown }; altText?: unknown }> };
+    if (!it || it.removed === true || typeof it.blockumentId !== 'string') continue;
+    const where = lessonOfBlockument.get(it.blockumentId);
+    if (!where) continue;
+    for (const st of Object.values(it.states ?? {})) {
+      const text = richText(st?.text?.json).trim();
+      if (text) out.push({ where, text });
+      if (typeof st?.altText === 'string' && st.altText.trim()) out.push({ where: `${where} (alt text)`, text: st.altText.trim() });
+    }
   }
   return out;
+}
+
+/** Plain text of a rich-text (ProseMirror / TipTap) document: paragraphs and list items become lines. */
+function richText(node: unknown, depth = 0): string {
+  if (!node || typeof node !== 'object' || depth > 40) return '';
+  const n = node as { type?: unknown; text?: unknown; content?: unknown };
+  if (n.type === 'text') return typeof n.text === 'string' ? n.text : '';
+  const inner = (Array.isArray(n.content) ? n.content : []).map((c) => richText(c, depth + 1)).join('');
+  return n.type === 'paragraph' || n.type === 'heading' || n.type === 'listItem' ? `${inner}\n` : inner;
+}
+
+/** Decodes Storyline's `window.globalProvideData('name', '<JSON in a single-quoted string>')` files as data, without running them. */
+export function decodeStorylineData(source: string): unknown {
+  const start = source.indexOf('globalProvideData(');
+  if (start < 0) return undefined;
+  const comma = source.indexOf(',', start);
+  let i = source.indexOf("'", comma) + 1;
+  if (comma < 0 || i <= 0) return undefined;
+  const BS = '\\';
+  const map: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', '0': '\0' };
+  let out = '';
+  for (; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === "'") break;
+    if (ch === BS) {
+      const nx = source[++i] ?? '';
+      if (nx === 'u') {
+        out += String.fromCharCode(parseInt(source.substr(i + 1, 4), 16));
+        i += 4;
+      } else if (nx === 'x') {
+        out += String.fromCharCode(parseInt(source.substr(i + 1, 2), 16));
+        i += 2;
+      } else out += map[nx] ?? nx;
+    } else out += ch;
+  }
+  try {
+    return JSON.parse(out);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Storyline's own names for objects (Rectangle 3, Picture 2, Text Box 1…) and image file names: not text a learner reads. */
+const GENERIC_STORYLINE_NAME = /^(rectangle|rounded rectangle|oval|picture|image|group|text ?box|shape|line|button|hotspot|rectangular hotspot|freeform|marker|slider|dial|scrolling panel|web object|video|audio|character|caption|triangle|arrow|star|title|content placeholder)\b[\s\d]*$|\.(png|jpe?g|gif|svg|mp4|mp3|wav)$/i;
+
+/** The slides Storyline's data.js lists, in course order: id, title and the file holding each slide. */
+export function storylineSlideList(data: unknown): Array<{ id: string; title: string; scene: string; file: string }> {
+  const d = (data ?? {}) as { scenes?: Array<{ title?: string; lmstext?: string; slides?: Array<{ id?: string; title?: string; html5url?: string }> }> };
+  const out: Array<{ id: string; title: string; scene: string; file: string }> = [];
+  for (const sc of d.scenes ?? []) for (const s of sc.slides ?? []) if (s.id && s.html5url) out.push({ id: s.id, title: s.title || s.id, scene: sc.title || sc.lmstext || '', file: s.html5url });
+  return out;
+}
+
+/** The text on one Storyline slide (every layer and state), plus alt text that is not a default object name. */
+export function storylineSlideText(slide: unknown, where: string): TextItem[] {
+  const seen = new Set<string>();
+  const out: TextItem[] = [];
+  const push = (w: string, raw: string) => {
+    // %_player.x.$Var% and %Variable% are filled in at run time.
+    const text = raw.replace(/%[^%\s]+%/g, ' ').replace(/[ \t ]+/g, ' ').trim();
+    if (!/[A-Za-z]{2}/.test(text) || seen.has(`${w}|${text}`)) return;
+    seen.add(`${w}|${text}`);
+    out.push({ where: w, text });
+  };
+  const walk = (o: unknown, depth: number) => {
+    if (!o || typeof o !== 'object' || depth > 60) return;
+    if (Array.isArray(o)) {
+      for (const v of o) walk(v, depth + 1);
+      return;
+    }
+    const rec = o as Record<string, unknown> & { vartext?: { blocks?: Array<{ spans?: Array<{ text?: string }> }> } };
+    if (rec.vartext && Array.isArray(rec.vartext.blocks)) push(where, rec.vartext.blocks.map((b) => (b.spans ?? []).map((s) => s.text ?? '').join('')).join('\n'));
+    for (const key of ['accText', 'altText'] as const) {
+      const v = rec[key];
+      if (typeof v === 'string' && v.trim() && !GENERIC_STORYLINE_NAME.test(v.trim())) push(`${where} (alt text)`, v);
+    }
+    for (const [k, v] of Object.entries(rec)) if (k !== 'vartext' && v && typeof v === 'object') walk(v, depth + 1);
+  };
+  walk(slide, 0);
+  return out;
+}
+
+/** Text of a whole Storyline course from its data.js and slide files (read by `readFile`, relative to the course root). */
+export function storylineText(readFile: (rel: string) => string | undefined): { items: TextItem[]; slides: number; read: number } {
+  const dataSrc = readFile('html5/data/js/data.js');
+  const slides = dataSrc ? storylineSlideList(decodeStorylineData(dataSrc)) : [];
+  const items: TextItem[] = [];
+  let read = 0;
+  slides.forEach((s, i) => {
+    const src = readFile(s.file);
+    const decoded = src ? decodeStorylineData(src) : undefined;
+    if (!decoded) return;
+    read++;
+    items.push(...storylineSlideText(decoded, `Slide ${i + 1}: ${s.title}`));
+  });
+  return { items, slides: slides.length, read };
 }
 
 /** Visible text of a plain HTML page. */
@@ -126,17 +240,44 @@ const snippet =(text: string, at: number, len: number) => {
 /** Words the spelling check skips: anything with a capital (names, acronyms), digits, or fewer than three letters. */
 const skipWord = (w: string) => w.length < 3 || /[A-Z0-9]/.test(w);
 
-export function checkText(items: readonly TextItem[], source: string): TextIssue[] {
+/**
+ * British and Commonwealth spellings of words the US dictionary knows (organisation, colour, labelled, catalogue,
+ * centre, analyse, learnt…). Courses written in UK or Australian English use them on purpose; reporting every one
+ * buries the real typos. Each rewrite turns a UK form into its US form; the word passes if any rewrite is a word.
+ */
+// Kept narrow on purpose: a loose rewrite (any "ence" to "ense", any "our" to "or") would also turn real typos
+// such as "sence" or "fourm" into words and hide them.
+const UK_TO_US: ReadonlyArray<[RegExp, string]> = [
+  [/is(e|es|ed|ing|ation|ations|er|ers|able)$/, 'iz$1'],
+  [/ys(e|es|ed|ing|er|ers)$/, 'yz$1'],
+  [/^(colo|favo|hono|labo|behavio|neighbo|humo|rumo|vapo|harbo|endeavo|savo|flavo|odo|vigo|valo|armo|parlo|splendo|tumo|clamo|rigo)ur/, '$1r'],
+  [/ogue(s)?$/, 'og$1'],
+  [/^(cen|met|lit|thea|fib|calib|spec|somb|lus|sab|mit)re(s|d)?$/, '$1ter$2'],
+  [/^(defen|offen|licen|preten)ce(s)?$/, '$1se$2'],
+  [/ll(ed|ing|er|ers)$/, 'l$1'],
+  [/llment(s)?$/, 'lment$1'],
+  [/^(learn|spell|spill|burn|dream|leap|spoil|smell|dwell)t$/, '$1ed'],
+  [/^grey/, 'gray'],
+  [/^jewellery$/, 'jewelry'],
+  [/^programme(s|d)?$/, 'program$1'],
+];
+function isWord(spell: Speller, word: string): boolean {
+  if (spell.correct(word)) return true;
+  const lower = word.toLowerCase();
+  return UK_TO_US.some(([re, to]) => re.test(lower) && spell.correct(lower.replace(re, to)));
+}
+
+export function checkText(items: readonly TextItem[], source: string, ids: TextRuleIds = PACKAGE_TEXT_RULES): TextIssue[] {
   const issues: TextIssue[] = [];
   const spell = getSpeller();
 
-  // PKG-012: spelling.
+  // Spelling (PKG-012 / TXT-003).
   const unknown = new Map<string, { count: number; where: string; context: string }>();
   for (const it of items) {
     for (const m of it.text.matchAll(/[A-Za-z][A-Za-z'’]*[A-Za-z]/g)) {
       const word = m[0].replace(/['’]s$/i, '').replace(/’/g, "'");
       if (skipWord(word)) continue;
-      if (spell.correct(word)) continue;
+      if (isWord(spell, word)) continue;
       const cur = unknown.get(word);
       if (cur) cur.count++;
       else unknown.set(word, { count: 1, where: it.where, context: snippet(it.text, m.index!, m[0].length) });
