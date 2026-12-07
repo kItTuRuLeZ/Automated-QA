@@ -11,6 +11,8 @@ import { type NewCheck, type NewFinding, check, finding } from './helpers.js';
  */
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_SLIDES = 400;
+const MAX_REDIRECTS = 3;
+const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 const MAX_SCREEN_CHARS = 200_000;
 
 export interface ScreenText {
@@ -28,14 +30,32 @@ export async function visibleScreenText(page: Page): Promise<string> {
   return parts.join('\n').slice(0, MAX_SCREEN_CHARS);
 }
 
-/** Fetches a course file. Addresses outside the scan's scope (course data is untrusted and may name any host) are not fetched. */
+/**
+ * Fetches a course file. Addresses outside the scan's scope (course data is untrusted and may name any host) are not
+ * fetched. Redirects are followed one at a time, so each address is checked before it is requested.
+ */
 async function fetchText(page: Page, url: string, inScope: (url: string) => boolean): Promise<string | undefined> {
-  if (!inScope(url)) return undefined;
   try {
-    const res = await page.request.get(url, { timeout: 20_000, maxRedirects: 3 });
-    if (!res.ok()) return undefined;
-    const body = await res.body();
-    return body.length > MAX_FILE_BYTES ? undefined : body.toString('utf8');
+    let at = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (!inScope(at)) return undefined;
+      const res = await page.request.get(at, { timeout: 20_000, maxRedirects: 0 });
+      try {
+        const location = res.headers()['location'];
+        if (REDIRECTS.has(res.status()) && location) {
+          // Headers arrive as Latin-1; servers that send accented addresses unescaped send them as UTF-8.
+          at = new URL(Buffer.from(location, 'latin1').toString('utf8'), at).href;
+          continue;
+        }
+        if (!res.ok()) return undefined;
+        const body = await res.body();
+        return body.length > MAX_FILE_BYTES ? undefined : body.toString('utf8');
+      } finally {
+        // Otherwise the response is kept in memory until the scan's browser closes.
+        await res.dispose();
+      }
+    }
+    return undefined;
   } catch {
     return undefined;
   }

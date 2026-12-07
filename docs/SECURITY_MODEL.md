@@ -51,6 +51,7 @@ IPv6 `::/128`, `::1/128`, `::ffff:0:0/96` (checked after unwrapping), `64:ff9b::
 - Blocked connections are recorded (sanitized URL + reason) as NET-002 coverage evidence.
 - Subrequests to other public origins (CDNs, fonts) are allowed by default for published courses and logged; a stricter "scope-only" mode denies them. Uploaded packages (Phase 6) default to deny external with an allowlist.
 - Byte, redirect, and duration budgets are enforced in the proxy.
+- Course files the spelling check downloads itself go through the same proxy, and each redirect is checked against the scan's scope before it is requested (`fetchText` in `apps/worker/src/engines/course-text.ts`).
 
 ### Browser hardening
 
