@@ -1241,7 +1241,7 @@ async function runScenario(page: Page, rule: BehaviorRule, sc: Scenario, obs: Ob
  * Records, once for the run, every case that was not executed by an engine: the manual queue, cases that need a
  * configured expectation, and automated cases with nothing to apply to. None of these is a pass.
  */
-export function recordRunLevelCases(args: { qa: QaStore; runId: string; definitions: ReadonlyMap<string, TestDefinition>; hasRules: boolean; hasAnswerKeys?: boolean; mappedIds: ReadonlySet<string>; engineVersion?: string; contentHash?: string; configHash?: string }): void {
+export function recordRunLevelCases(args: { qa: QaStore; runId: string; definitions: ReadonlyMap<string, TestDefinition>; hasRules: boolean; hasAnswerKeys?: boolean; /** Why the interaction tests did not run, when they did not: nothing is then reported as not applying. */ notRun?: string; mappedIds: ReadonlySet<string>; engineVersion?: string; contentHash?: string; configHash?: string }): void {
   const { qa, runId } = args;
   const at = nowIso();
   const current = qa.currentExecutions(runId);
@@ -1252,6 +1252,8 @@ export function recordRunLevelCases(args: { qa: QaStore; runId: string; definiti
     const base = { runId, definitionId: def.id, definitionVersion: def.version, externalId: def.externalId, expected: def.body.expectedResult, expectedSource: def.body.expectationSource, trace: [] as ExecutionTraceStep[], evidenceIds: [] as string[], scope: 'functional' as const, engineVersion: args.engineVersion ?? ENGINE_VERSION, contentHash: args.contentHash, configHash: args.configHash, startedAt: at, finishedAt: at };
     if (auto === 'manual') {
       qa.insertExecution({ ...base, status: 'manual_review_required', reason: def.body.requiredCapability ? `The case needs the capability "${def.body.requiredCapability}", which this scanner does not have.` : 'No automation exists for this case. A person checks it and records the result.', actual: 'Not executed by the scanner.' });
+    } else if (args.notRun) {
+      qa.insertExecution({ ...base, status: 'blocked', reason: args.notRun, actual: 'Not executed.' });
     } else if (def.body.requiredCapability?.startsWith('assess_') && args.hasAnswerKeys) {
       qa.insertExecution({ ...base, status: 'not_applicable', reason: 'The answer keys for this course do not cover this check (for example no retry, or no answer required), so it does not apply.', actual: 'Nothing to test.' });
     } else if (def.body.requiredCapability?.startsWith('assess_')) {

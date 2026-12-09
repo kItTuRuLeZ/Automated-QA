@@ -296,6 +296,7 @@ export function summarizeCoverage(input: CoverageInput): CoverageSummary {
     const unexercised = interactionRatio.denominator - interactionRatio.numerator;
     parts.push(`${interactionRatio.numerator} of ${interactionRatio.denominator} detected interactions exercised (${unexercised} untested).`);
   }
+  if (!interactions.length && visit.available && visit.numerator > 0) parts.push('No interactions were detected; the scan may not have recognised the controls.');
   parts.push(manualOutstanding > 0 ? `${manualOutstanding} manual check${manualOutstanding === 1 ? ' remains' : 's remain'}.` : 'No manual checks are outstanding.');
   parts.push(completeness === 'complete' ? 'Inventory discovery: complete as far as the course package shows.' : completeness === 'partial' ? 'Inventory discovery: partial.' : 'Inventory discovery: unknown.');
 
@@ -320,7 +321,9 @@ export function finalStage(args: { runStatus: 'completed' | 'partial' | 'failed'
   if (args.runStatus === 'cancelled') return 'cancelled';
   const c = args.coverage;
   const unexercisedInteractions = c.interactions.exercised.available ? c.interactions.exercised.denominator - c.interactions.exercised.numerator : 0;
-  const gaps = c.gaps.blocked + c.gaps.errored + c.gaps.skipped + c.gaps.pending + c.gaps.unsupported + c.gaps.inconclusive + c.gaps.unknown + c.gaps.unitsNotVisited + c.manual.outstanding + unexercisedInteractions;
+  // Screens were reached but no control was found: the scan may not have recognised them, so it is not a clean finish.
+  const noInteractions = c.interactions.total === 0 && c.visit.available && c.visit.numerator > 0 ? 1 : 0;
+  const gaps = c.gaps.blocked + c.gaps.errored + c.gaps.skipped + c.gaps.pending + c.gaps.unsupported + c.gaps.inconclusive + c.gaps.unknown + c.gaps.unitsNotVisited + c.manual.outstanding + unexercisedInteractions + noInteractions;
   return args.runStatus === 'partial' || gaps > 0 || c.discovery.completeness !== 'complete' ? 'completed_with_gaps' : 'completed';
 }
 

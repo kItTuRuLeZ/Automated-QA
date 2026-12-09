@@ -95,7 +95,7 @@ export function deriveMappedExecutions(input: DeriveInput): Array<Omit<TestExecu
     const scope = m.scope ?? 'functional';
     const enabled = m.engine === 'always' || Boolean(input.engines[m.engine]);
     if (!enabled) {
-      out.push({ ...base, status: 'not_applicable', reason: `The ${m.engineLabel} were turned off for this scan.`, scope, trace: [], startedAt: input.now(), finishedAt: input.now() });
+      out.push({ ...base, status: 'not_applicable', reason: `The ${m.engineLabel} ${m.engineLabel.endsWith('s') ? 'were' : 'was'} turned off for this scan.`, scope, trace: [], startedAt: input.now(), finishedAt: input.now() });
       continue;
     }
     const mine = input.checks.filter((c) => matches(c.ruleId, m.rules));

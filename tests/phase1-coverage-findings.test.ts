@@ -71,6 +71,24 @@ describe('a verdict grounded in the coverage record', () => {
     expect(verdictOf('completed', 0, 0, 0, { coverage: c }).tone).toBe('review');
   });
 
+  it('a course list that may be incomplete keeps it from "Looks good"', () => {
+    const c = coverageFacts(summary({ visit: ratio(12, 12), gaps: { blocked: 0, errored: 0, skipped: 0, pending: 0, unitsNotVisited: 0, unitsNotReached: [] }, discovery: { completeness: 'partial', reason: '1 page appeared only at run time.', byConfidence: { high: 1, medium: 0, low: 0 }, bySource: {}, revision: 1 }, interactions: { total: 2, exercised: ratio(2, 2) } }), noun);
+    expect(missingParts(c)).toEqual(["the course's own list of slides may be incomplete"]);
+    expect(verdictOf('completed', 0, 0, 0, { explored: true, coverage: c }).text).toBe('Needs your review');
+  });
+
+  it('finding no controls at all keeps it from "Looks good", because the scan may not have recognised them', () => {
+    const c = coverageFacts(summary({ visit: ratio(12, 12), gaps: { blocked: 0, errored: 0, skipped: 0, pending: 0, unitsNotVisited: 0, unitsNotReached: [] } }), noun);
+    expect(missingParts(c)).toEqual(['no buttons or other controls were found to try']);
+    expect(verdictOf('completed', 0, 0, 0, { explored: true, coverage: c }).text).toBe('Needs your review');
+  });
+
+  it('a complete list, every slide reached and every control tried can still say "Looks good"', () => {
+    const c = coverageFacts(summary({ visit: ratio(12, 12), gaps: { blocked: 0, errored: 0, skipped: 0, pending: 0, unitsNotVisited: 0, unitsNotReached: [] }, interactions: { total: 2, exercised: ratio(2, 2) } }), noun);
+    expect(missingParts(c)).toEqual([]);
+    expect(verdictOf('completed', 0, 0, 0, { explored: true, coverage: c }).text).toBe('Looks good');
+  });
+
   it('a failed or cancelled scan is never positive', () => {
     const c = coverageFacts(summary({ visit: ratio(12, 12) }), noun);
     expect(verdictOf('failed', 0, 0, 0, { coverage: c }).tone).toBe('none');

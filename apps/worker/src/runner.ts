@@ -446,6 +446,8 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     const configHash = createHash('sha256').update(JSON.stringify({ engines: run.config.engines, scope: run.config.scope, budgets: run.config.budgets, viewports: run.config.viewports, target: run.config.target })).digest('hex').slice(0, 16);
     const pkgForHash = run.config.target.kind === 'package' && run.config.target.packageId ? store.getPackage(run.config.target.packageId) : undefined;
     const contentHash = pkgForHash?.sha256?.slice(0, 16) ?? out.state?.signature.slice(0, 16);
+    const notOpened = out.outOfScope ? 'The course redirected outside the addresses this scan may visit, so this check did not run.' : 'The course could not be opened, so this check did not run.';
+    let functionalNotRun: string | undefined = pageUsable && out.state ? undefined : notOpened;
     if (run.config.engines.functional && pageUsable && out.state) {
       rec.stage('running', 'Testing interactions and behavior rules');
       try {
@@ -478,6 +480,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       } catch (err) {
         if (controller.signal.aborted) throw err;
         contentErrors.push(`Functional tests failed: ${truncateLine((err as Error).message)}`);
+        functionalNotRun = `The interaction tests stopped with an error, so this check did not run: ${truncateLine((err as Error).message)}`;
       }
     }
 
@@ -526,10 +529,10 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       // Package file results belong to the screen the launch page opened as; failing that, to the package item itself.
       const staticUnit = (out.state ? rec.unitOf(out.state) : undefined) ?? qa.listUnits(run.id).find((u) => u.kind === 'sco')?.id;
       for (const e of deriveMappedExecutions({ runId: run.id, checks: store.listCheckResults(run.id), unitOfState, engines: run.config.engines, staticUnitId: staticUnit, onlyStatic: quick, definitions: defs, engineVersion: ENGINE_VERSION, contentHash, configHash, now: nowIso })) qa.insertExecution(e);
-      if (!quick) recordRunLevelCases({ qa, runId: run.id, definitions: defs, hasRules: qa.listRules(run.projectId).some((r) => r.reviewState !== 'retired' && !r.assessment), hasAnswerKeys: qa.listRules(run.projectId).some((r) => r.reviewState !== 'retired' && Boolean(r.assessment)), mappedIds: new Set(MAPPINGS.map((m) => m.caseId)), contentHash, configHash });
+      if (!quick) recordRunLevelCases({ qa, runId: run.id, definitions: defs, hasRules: qa.listRules(run.projectId).some((r) => r.reviewState !== 'retired' && !r.assessment), hasAnswerKeys: qa.listRules(run.projectId).some((r) => r.reviewState !== 'retired' && Boolean(r.assessment)), notRun: functionalNotRun, mappedIds: new Set(MAPPINGS.map((m) => m.caseId)), contentHash, configHash });
       // The functional rules themselves: not applicable (with the reason) when nothing applied, never a silent pass.
       const haveFun = new Set(store.listCheckResults(run.id).map((c) => c.ruleId));
-      if (run.config.engines.functional) for (const id of ['FUN-001', 'FUN-002']) if (!haveFun.has(id)) store.insertCheckResult({ id: newId<CheckResultId>(), runId: run.id, ruleId: id, outcome: pageUsable ? 'not_applicable' : 'not_tested', reason: pageUsable ? undefined : 'state_unreachable', reasonDetail: pageUsable ? (id === 'FUN-002' ? 'No behavior rule is configured for this course.' : 'No tab, accordion, dialog or Next/Previous control was detected on a visited screen.') : 'The course could not be opened.', durationMs: 0, evidenceIds: [], executedAt: nowIso() });
+      if (run.config.engines.functional) for (const id of ['FUN-001', 'FUN-002']) if (!haveFun.has(id)) store.insertCheckResult({ id: newId<CheckResultId>(), runId: run.id, ruleId: id, ...(functionalNotRun ? { outcome: pageUsable ? 'error' as const : 'not_tested' as const, reason: pageUsable ? 'engine_error' as const : out.outOfScope ? 'out_of_scope' as const : 'state_unreachable' as const, reasonDetail: functionalNotRun } : { outcome: 'not_applicable' as const, reasonDetail: id === 'FUN-002' ? 'No behavior rule is configured for this course.' : 'No tab, accordion, dialog or Next/Previous control was detected on a visited screen.' }), durationMs: 0, evidenceIds: [], executedAt: nowIso() });
       qa.recount(run.id);
     }
 

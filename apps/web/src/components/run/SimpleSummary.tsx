@@ -70,6 +70,8 @@ export interface CoverageFacts {
   total?: number;
   notReached: Array<{ title: string; reason: string }>;
   interactionsUntested: number;
+  /** The scan found no controls at all on the screens it reached. That may mean it did not recognise them. */
+  noInteractions?: boolean;
   manualOutstanding: number;
   /** Why the course's own list may be incomplete, when it may be. */
   listNote?: string;
@@ -89,6 +91,7 @@ export function coverageFacts(c: CoverageSummary | undefined, noun: { singular: 
     notReached: c.gaps.unitsNotReached.map((u) => ({ title: u.title, reason: u.reason })),
     interactionsUntested: c.interactions.exercised.available ? c.interactions.exercised.denominator - c.interactions.exercised.numerator : 0,
     manualOutstanding: c.manual.outstanding,
+    ...(c.interactions.total === 0 ? { noInteractions: true } : {}),
     ...(c.discovery.completeness === 'partial' ? { listNote: c.discovery.reason } : {}),
   };
 }
@@ -109,7 +112,9 @@ export function missingParts(c: CoverageFacts | undefined, checksNotRun = 0): st
   if (c?.recorded) {
     if (c.notReached.length) out.push(`${plural(c.notReached.length, c.noun.singular, c.noun.plural)} not reached`);
     if (c.total === undefined) out.push(`the course's total number of ${c.noun.plural} is unknown`);
+    else if (c.listNote) out.push(`the course's own list of ${c.noun.plural} may be incomplete`);
     if (c.interactionsUntested) out.push(`${plural(c.interactionsUntested, 'interaction', 'interactions')} not tried`);
+    if (c.noInteractions) out.push('no buttons or other controls were found to try');
     if (c.manualOutstanding) out.push(`${plural(c.manualOutstanding, 'manual check', 'manual checks')} to do`);
   }
   if (checksNotRun) out.push(`${plural(checksNotRun, 'check', 'checks')} could not run`);

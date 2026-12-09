@@ -218,9 +218,14 @@ describe('coverage numbers', () => {
   });
 
   it('a finished run with gaps is completed with gaps, never plain completed', () => {
-    const base = { units: [unit({ source: 'manifest' })], interactions: [], definitions: new Map() };
-    const clean = summarizeCoverage({ ...base, executions: [exec('passed')] });
+    const tab: InteractionInstance = { id: 'a', runId: 'r1', unitId: 'u1', type: 'tab', label: 'a', confidence: 'high', capabilities: ['activate'], detectedBy: 't' };
+    const base = { units: [unit({ source: 'manifest' })], interactions: [tab], definitions: new Map() };
+    const clean = summarizeCoverage({ ...base, executions: [exec('passed', { instanceId: 'a' })] });
     expect(finalStage({ runStatus: 'completed', coverage: clean })).toBe('completed');
+    // Screens reached but no control found at all: the scan may have missed them.
+    const none = summarizeCoverage({ ...base, interactions: [], executions: [exec('passed')] });
+    expect(none.statement).toMatch(/No interactions were detected/);
+    expect(finalStage({ runStatus: 'completed', coverage: none })).toBe('completed_with_gaps');
     const gap = summarizeCoverage({ ...base, executions: [exec('passed'), exec('blocked', { definitionId: 'B' })] });
     expect(finalStage({ runStatus: 'completed', coverage: gap })).toBe('completed_with_gaps');
     const unknown = summarizeCoverage({ units: [unit()], executions: [exec('passed')], interactions: [], definitions: new Map() });

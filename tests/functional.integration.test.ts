@@ -49,11 +49,12 @@ function rule(projectId: string, over: Partial<BehaviorRule> = {}): BehaviorRule
 }
 
 /** Runs a functional scan of one fixture, with the given behavior rules, and returns the finished run. */
-async function scan(path: string, opts: { rules?: Array<Partial<BehaviorRule>>; explore?: boolean; maxDepth?: number; autoAnswer?: boolean } = {}) {
+async function scan(path: string, opts: { rules?: Array<Partial<BehaviorRule>>; explore?: boolean; maxDepth?: number; autoAnswer?: boolean; navigationTimeoutMs?: number } = {}) {
   const project = h.store.createProject({ name: `Functional ${path}` });
   for (const r of opts.rules ?? []) qa.saveRule(rule(project.id, r));
   const url = `${fx.origin}/${path}/`;
   const config = buildScanConfig({ projectId: project.id as ProjectId, url: new URL(url), explore: opts.explore ?? false, accessibility: false, layout: false, functional: true, autoAnswer: opts.autoAnswer, qaProfile: 'functional', maxStates: 6, maxDepth: opts.maxDepth ?? 2 });
+  if (opts.navigationTimeoutMs) config.budgets.navigationTimeoutMs = opts.navigationTimeoutMs;
   const queued = h.store.createRun(config, url);
   const run = await h.waitForTerminal(queued.id, 230_000);
   await h.worker!.idle(); // the run record is finalized just after the run status turns terminal
@@ -62,6 +63,18 @@ async function scan(path: string, opts: { rules?: Array<Partial<BehaviorRule>>; 
   return { run, execs, by, project };
 }
 const statuses = (list: TestExecution[]) => list.map((e) => e.status);
+
+describe('a course that does not open', () => {
+  it('reports its interaction and rule checks as blocked with the reason, never as not applying', async () => {
+    const { run, execs, by } = await scan('never-loads', { rules: [{}], navigationTimeoutMs: 3_000 });
+    expect(run.status).toBe('failed');
+    expect(statuses(by('LOG-01'))).toEqual(['blocked']);
+    expect(by('LOG-01')[0]!.reason).toMatch(/could not be opened/);
+    expect(statuses(by('TAB-01'))).toEqual(['blocked']);
+    // Only checks for parts that were switched off, or that only apply to uploaded packages, may say they do not apply.
+    for (const e of execs.filter((x) => x.status === 'not_applicable')) expect(e.reason, e.definitionId).toMatch(/turned off for this scan|only apply to an uploaded course package/);
+  });
+});
 
 describe('behavior rules: the all-click scenario', () => {
   it('a correct four-item rule passes every scenario, with an ordered action trace and the unique-item count', async () => {

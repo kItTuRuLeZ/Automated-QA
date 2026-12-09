@@ -35,6 +35,12 @@ export async function startFixtureServer(ports: { port?: number; otherPort?: num
 
   const main = await listen((req, res) => {
     const url = new URL(req.url ?? '/', 'http://fixture');
+    // A course page that never answers, so the scan's page load times out.
+    if (url.pathname === '/never-loads/') {
+      pending.add(res);
+      res.on('close', () => pending.delete(res));
+      return;
+    }
     if (url.pathname === '/redirect/in') return void res.writeHead(302, { Location: '/healthy/' }).end();
     if (url.pathname === '/redirect/out') return void res.writeHead(302, { Location: `${otherOrigin}/landing` }).end();
     // ---- link-check targets ----
