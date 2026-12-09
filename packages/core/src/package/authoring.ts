@@ -155,7 +155,14 @@ interface StorylineSlide {
   title?: string;
   lmsId?: string;
   slideNumberInScene?: number;
-  slideLayers?: Array<{ id?: string; title?: string; isBaseLayer?: boolean }>;
+  /** The slide's own data file. Recent versions list the slide's layers there, not in data.js. */
+  html5url?: string;
+  slideLayers?: StorylineLayer[];
+}
+interface StorylineLayer {
+  id?: string;
+  title?: string;
+  isBaseLayer?: boolean;
 }
 interface StorylineScene {
   id?: string;
@@ -165,19 +172,40 @@ interface StorylineScene {
   slides?: StorylineSlide[];
 }
 
-/** Scenes, slides and layers from html5/data/js/data.js (a JSON string passed to globalProvideData). Player prompt scenes are skipped. */
-function storylineOutline(root: string): OutlineEntry[] | undefined {
-  const raw = safeRead(path.join(root, 'html5', 'data', 'js', 'data.js'), 16 * 1024 * 1024)?.replace(/^﻿/, '');
-  const m = raw ? /globalProvideData\(\s*'data'\s*,\s*'([\s\S]*)'\s*\)\s*;?\s*$/.exec(raw) : null;
+/** The JSON a Storyline data file passes to globalProvideData('<kind>', '...'), or undefined when the file is not one. */
+function storylinePayload<T>(file: string, kind: 'data' | 'slide'): T | undefined {
+  const raw = safeRead(file, 16 * 1024 * 1024)?.replace(/^﻿/, '');
+  const m = raw ? (kind === 'data' ? /globalProvideData\(\s*'data'\s*,\s*'([\s\S]*)'\s*\)\s*;?\s*$/ : /globalProvideData\(\s*'slide'\s*,\s*'([\s\S]*)'\s*\)\s*;?\s*$/).exec(raw) : null;
   if (!m) return undefined;
-  let data: { scenes?: StorylineScene[] };
   try {
     // The payload is a JS single-quoted string literal holding JSON. Read it back the way JavaScript would, then parse the JSON.
     const literal = m[1]!.replace(/\\(.)/g, (_all, c: string) => (c === "'" ? "'" : c === 'n' ? '\n' : c === 't' ? '\t' : c === 'r' ? '\r' : c === '\\' ? '\\' : c === '"' ? '\\"' : `\\${c}`));
-    data = JSON.parse(literal) as { scenes?: StorylineScene[] };
+    return JSON.parse(literal) as T;
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A slide's layers other than its base layer. Older exports list them in data.js with isBaseLayer false. Recent ones list
+ * only the base layer there and keep the rest in the slide's own file (html5url), where a layer has no isBaseLayer flag.
+ */
+function storylineLayers(root: string, slide: StorylineSlide): StorylineLayer[] {
+  const listed = (slide.slideLayers ?? []).filter((ly) => ly.isBaseLayer === false);
+  if (listed.length || !slide.html5url) return listed;
+  const base = path.resolve(root);
+  const file = path.resolve(base, slide.html5url);
+  // Only a file inside the package is read.
+  const rel = path.relative(base, file);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return [];
+  const own = storylinePayload<{ slideLayers?: StorylineLayer[] }>(file, 'slide');
+  return (own?.slideLayers ?? []).filter((ly) => ly.isBaseLayer !== true);
+}
+
+/** Scenes, slides and layers from html5/data/js/data.js (a JSON string passed to globalProvideData). Player prompt scenes are skipped. */
+function storylineOutline(root: string): OutlineEntry[] | undefined {
+  const data = storylinePayload<{ scenes?: StorylineScene[] }>(path.join(root, 'html5', 'data', 'js', 'data.js'), 'data');
+  if (!data) return undefined;
   const out: OutlineEntry[] = [];
   (data.scenes ?? []).forEach((sc, si) => {
     if (sc.isMessageScene || !sc.id) return;
@@ -186,7 +214,7 @@ function storylineOutline(root: string): OutlineEntry[] | undefined {
       if (!sl.id) return;
       const title = stripTags(sl.title ?? '');
       out.push({ kind: 'slide', id: sl.id, title: title || `Slide ${sl.slideNumberInScene ?? i + 1}`, titleIsFallback: !title, parentId: sc.id, detail: sl.lmsId });
-      (sl.slideLayers ?? []).filter((ly) => ly.isBaseLayer === false).forEach((ly, k) => {
+      storylineLayers(root, sl).forEach((ly, k) => {
         const lt = stripTags(ly.title ?? '');
         out.push({ kind: 'layer', id: ly.id ?? `${sl.id}-layer-${k + 1}`, title: lt || `Layer ${k + 1}`, titleIsFallback: !lt, parentId: sl.id });
       });

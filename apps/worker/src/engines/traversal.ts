@@ -74,6 +74,10 @@ const STABLE_QUIET_MS = 600;
 const STABLE_MAX_MS = 8_000;
 /** How long a slide may keep its Next hidden or disabled (narration, entrance animations) before the walk gives up on it. */
 const NEXT_WAIT_MS = 150_000;
+/** The same for the first slide, where no Next may ever come (a one-slide course). */
+const FIRST_SLIDE_NEXT_WAIT_MS = 30_000;
+/** How long a replay presses one slide's Next before giving up on reaching the slide after it. */
+const REPLAY_NEXT_WAIT_MS = 60_000;
 /** How long Next may stay locked before automatic answers try the slide's own controls (hotspots, reveal buttons). */
 const REVEAL_AFTER_MS = 12_000;
 /** How many other answer choices automatic answers try when the first one does not unlock Next. */
@@ -114,6 +118,8 @@ export class Traversal {
   private readonly revealedAfterNext = new WeakSet<object>();
   /** How many slides each unrecognized control was found on. */
   private readonly frameControls = new Map<string, number>();
+  /** In-slide buttons that took the learner to another slide (a branch), found while revealing a slide's controls. */
+  private readonly branches = new WeakMap<object, Candidate[]>();
 
   constructor(
     private readonly deps: {
@@ -234,7 +240,18 @@ export class Traversal {
         await settle();
         // The opening page is the page the target address loads; text that changes on its own (timers, video players) must not make it "unrestorable".
         if (node.path.length === 0) return true;
-        for (const step of node.path) await execute(step);
+        for (const step of node.path) {
+          // A slide's Next can stay hidden or inert while its narration plays, on a replay as on the first visit:
+          // press it again until the slide changes, for a bounded time.
+          const from = this.deps.navigationOnly && step.kind === 'next' ? (await snap()).lessonId : undefined;
+          await execute(step).catch((err) => {
+            if (!from) throw err;
+          });
+          for (const stopAt = Date.now() + REPLAY_NEXT_WAIT_MS; from && (await snap()).lessonId === from && Date.now() < stopAt; ) {
+            await page.waitForTimeout(1_500);
+            await execute(step).catch(() => undefined);
+          }
+        }
         const now = await snap();
         return strictKey(now) === strictKey(node.snap) || structuralKey(now) === structuralKey(node.snap);
       } catch {
@@ -360,8 +377,10 @@ export class Traversal {
       // Controls found on several slides belong to the course frame (its own Back button, Help), not to one slide's activity.
       if (this.deps.navigationOnly) for (const l of new Set(candidates.filter((c) => c.reason === 'ambiguous_action' && c.locator).map((c) => c.locator!))) this.frameControls.set(l, (this.frameControls.get(l) ?? 0) + 1);
       // Slide players often show or enable Next only after the slide's narration or animation; wait for it instead of ending the walk.
-      if (this.deps.navigationOnly && node.path.length > 0) {
-        const waitUntil = Math.min(this.deps.deadline, Date.now() + NEXT_WAIT_MS);
+      // The first slide too: its Launch or Start button can appear only after an entrance animation. It waits less, so a
+      // one-slide course without a Next does not hold the scan.
+      if (this.deps.navigationOnly) {
+        const waitUntil = Math.min(this.deps.deadline, Date.now() + (node.path.length > 0 ? NEXT_WAIT_MS : FIRST_SLIDE_NEXT_WAIT_MS));
         const revealAt = Date.now() + REVEAL_AFTER_MS;
         let waited = false;
         let revealed = false;
@@ -381,12 +400,21 @@ export class Traversal {
           // Not while the slide's own narration plays: its controls usually appear, or start responding, only after it.
           if (this.deps.autoAnswer && !revealed && Date.now() >= revealAt && !(await mediaPlaying(cur))) {
             revealed = true;
-            await this.revealAll(node, page, cur, candidates, coverage, snap, async () =>
-              ((await this.adapter.discoverActions({ ...ctx, page: cur, state: node.state })) as Candidate[]).some((c) => !c.reason && c.kind === 'next'),
+            await this.revealAll(
+              node,
+              page,
+              cur,
+              candidates,
+              coverage,
+              snap,
+              async () => ((await this.adapter.discoverActions({ ...ctx, page: cur, state: node.state })) as Candidate[]).some((c) => !c.reason && c.kind === 'next'),
+              () => restore(node),
             );
           } else await page.waitForTimeout(2_000);
           await refresh();
-          candidates = (await this.adapter.discoverActions({ ...ctx, page: cur, state: node.state })) as Candidate[];
+          // Branch buttons found while revealing are walked like Next, each from this slide restored afresh.
+          const branches = this.branches.get(node) ?? [];
+          candidates = [...((await this.adapter.discoverActions({ ...ctx, page: cur, state: node.state })) as Candidate[]).filter((c) => !branches.some((b) => b.locator === c.locator)), ...branches];
         }
         // The slide now looks different (Next appeared); compare later clicks against what it shows now, so no replay is needed.
         if (waited) {
@@ -647,7 +675,8 @@ export class Traversal {
           }
         }
         // Storyline stacks several copies of a Next image (one per button state); once one moved on, the rest lead to the same slide.
-        if (this.deps.navigationOnly && cand.kind === 'next' && postOk && changed && after.lessonId !== before.lessonId) break;
+        // Branch buttons lead to different slides, so each one is still walked.
+        if (this.deps.navigationOnly && cand.kind === 'next' && postOk && changed && after.lessonId !== before.lessonId && !this.branches.get(node)?.some((b) => b.locator === cand.locator)) break;
       }
 
       // ---- keyboard activation of controls whose mouse action worked ----
@@ -802,6 +831,8 @@ export class Traversal {
     coverage: EngineResult['coverage'],
     snap: () => Promise<StateSnapshot>,
     nextShown: () => Promise<boolean>,
+    /** Brings the browser back to this slide. Given, a control that leaves the slide is kept as a branch and revealing goes on. */
+    back?: () => Promise<boolean>,
   ): Promise<void> {
     const steps: Candidate[] = [];
     const pending = dedupe(
@@ -829,6 +860,20 @@ export class Traversal {
         // It left the slide (a course-frame Back or menu button): stop; the walk restores the slide from its path.
         const now = await snap().catch(() => undefined);
         if (now?.lessonId && node.snap.lessonId && now.lessonId !== node.snap.lessonId) {
+          // A button on the slide itself that moves on is a branch: keep it to walk like Next, come back, and go on.
+          // Controls of the course frame were left out above (found on several slides), so this is the slide's own.
+          if (back) {
+            pending.splice(pending.indexOf(c), 1);
+            const found = this.branches.get(node) ?? [];
+            found.push({ ...c, kind: 'next', reason: undefined, reasonDetail: undefined, targetDescription: `Branch: ${c.targetDescription}` } as Candidate);
+            this.branches.set(node, found);
+            // Reveal clicks made so far are part of reaching this slide's current look; replays repeat them.
+            if (steps.length) node.path = [...node.path, ...steps.splice(0)];
+            if (await back()) {
+              opened = true;
+              break;
+            }
+          }
           left = true;
           break;
         }
