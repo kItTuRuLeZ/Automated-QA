@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { type Browser, type LaunchOptions, chromium } from 'playwright';
 import type { BrowserInfo, CheckResult, CheckResultId, CourseState, CoverageSummary, EngineResult, Evidence, EvidenceId, EvidenceSink, Finding, FindingId, ProviderContext, ReasonCode, RuleId, RunStatus, ScanRun } from '@cqa/shared';
-import { DEFAULT_LAYOUT_SETTINGS, MAPPINGS, applyRetestOutcome, type ArtifactStore, type Logger, type NetworkPolicy, QaStore, TRAVERSAL_RULES, type Store, deriveMappedExecutions, isReview360Url, newId, nowIso, rulesForEngines, seedStarterLibrary, setUploadCourses, unitsFromPackage } from '@cqa/core';
+import { DEFAULT_LAYOUT_SETTINGS, MAPPINGS, applyRetestOutcome, type ArtifactStore, type Logger, type NetworkPolicy, QaStore, TRAVERSAL_RULES, type Store, deriveMappedExecutions, isReview360Url, newId, nowIso, rulesForEngines, seedStarterLibrary, setUploadCourses, unitsFromOutline, unitsFromPackage } from '@cqa/core';
 import { findReview360Course } from './adapters/review360.js';
 import { createHash } from 'node:crypto';
 import { ENGINE_VERSION, recordRunLevelCases, runFunctionalTests } from './engines/functional.js';
@@ -11,6 +11,7 @@ import { RunRecorder } from './recorder.js';
 import { Traversal, type TraversalOutput } from './engines/traversal.js';
 import { ContentChecks, type LinkAppearance } from './engines/content.js';
 import { type ScreenText, checkCourseText, visibleScreenText } from './engines/course-text.js';
+import { storylineOutlineFromLink } from './engines/storyline-outline.js';
 import { harnessInitScript, riseLmsBypassScript } from './adapters/scorm-harness.js';
 import { popupLaunchScript } from './adapters/popup-launch.js';
 import { BrandChecks } from './engines/brand.js';
@@ -93,7 +94,8 @@ export async function runScan(deps: WorkerDeps, run: ScanRun): Promise<RunStatus
   try {
     const finished = deps.store.getRun(run.id);
     const reason = status === 'cancelled' ? 'The scan was cancelled before reaching this.' : (finished?.coverage?.budgetsReached.length ?? 0) > 0 ? 'The scan stopped at one of its limits before reaching this.' : `No control the scanner could operate led here, so a browser never showed it.${rec.lastVisitedTitle() ? ` The furthest screen it reached was "${rec.lastVisitedTitle()}". A Next button that stays disabled until the learner answers a question or finishes an activity stops the scanner there; add a behavior rule for that screen, or review the later screens by hand.` : ''}`;
-    rec.explainUnreached(() => reason);
+    // A Storyline slide no other slide leads to is reached only from the course menu, which the walk does not use.
+    rec.explainUnreached((u) => (status !== 'cancelled' && u.sourceId && rec.menuOnly.has(u.sourceId) ? 'No other slide leads here; a learner reaches it only from the course menu, which the scan does not use. Check it by hand.' : reason));
     rec.finalize(status === 'completed' || status === 'partial' || status === 'failed' || status === 'cancelled' ? status : 'failed', finished?.statusDetail);
   } catch (err) {
     deps.log.error({ err, runId: run.id }, 'could not finalize run progress');
@@ -187,6 +189,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
       if (pkg) {
         const inv = unitsFromPackage(pkg.inspection, pkg.inspection.launchChoices.find((c) => c.key === run.config.target.launchEntry)?.key);
         rec.seedUnits(inv.units, inv.launchUnitId);
+        for (const e of pkg.inspection.authoringTool?.outline ?? []) if (e.menuOnly) rec.menuOnly.add(e.id);
       }
     }
 
@@ -274,6 +277,16 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     stopIfAborted();
 
     if (out.state) store.insertState(out.state);
+    // A Storyline course opened from a link lists its scenes, slides and layers from its own data files, as a package
+    // does, so its total is known before the walk. Every address is checked against the scan's scope first.
+    if (run.config.target.kind !== 'package' && out.platform === 'storyline' && out.state && !out.navigationFailed && !out.outOfScope) {
+      const outline = await storylineOutlineFromLink(page, (u) => deps.policy.inScope(new URL(u), run.config.scope).ok).catch(() => undefined);
+      stopIfAborted();
+      if (outline) {
+        rec.seedUnits(unitsFromOutline(outline));
+        for (const e of outline) if (e.menuOnly) rec.menuOnly.add(e.id);
+      } else walkNotes.push("The course's slide list (html5/data/js/data.js) could not be read from the link, so slides are counted as the scan reaches them.");
+    }
     for (const c of out.checkResults) store.insertCheckResult({ ...c, id: newId<CheckResultId>(), runId: run.id });
     for (const f of out.findings) store.upsertFinding({ ...f, id: newId<FindingId>(), runId: run.id, reviewer: { status: 'open', updatedAt: nowIso() }, createdAt: nowIso() });
 
@@ -319,8 +332,8 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     const keyboardEngine = new KeyboardChecks();
     const annotator = new Annotator();
     const brandEngine = run.config.engines.brand && profile ? new BrandChecks(profile) : undefined;
-    const onStateReady = async (state: CourseState, repro: string[], pathKey = '') => {
-      rec.stateReached(state);
+    const onStateReady = async (state: CourseState, repro: string[], pathKey = '', via?: 'natural' | 'assisted') => {
+      rec.stateReached(state, via);
       const guarded = async (fn: () => Promise<void>) => {
         try {
           await fn();
@@ -371,6 +384,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
             blocked: () => blocked,
             excludeResourceTypes,
             onStateReady,
+            onLayersShown: (lessonId, positions) => rec.layersShown(lessonId, positions),
             gates: new QaStore(store.db).listRules(run.projectId).filter((r) => r.continueAfter && r.reviewState !== 'retired').map((r) => ({ title: r.title, unitMatch: r.unitMatch, items: r.requiredItems, ordered: r.orderPolicy === 'sequence' })),
             autoAnswer: Boolean(run.config.autoAnswer),
             navigationOnly: Boolean(run.config.engines.functional) && out.platform === 'storyline',

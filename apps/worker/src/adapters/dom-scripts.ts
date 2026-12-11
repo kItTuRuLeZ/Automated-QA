@@ -77,6 +77,16 @@ export function snapshotState(): StateSnapshot {
   return snapshot;
 }
 
+/**
+ * Storyline: which of the current slide's layers are showing. The player draws every layer of the slide up front, after
+ * the base layer and in the order the slide's file lists them, and marks the showing ones "shown". Positions are counted
+ * among the non-base layers, from 0.
+ */
+export function shownStorylineLayers(): number[] {
+  const layers = [...document.querySelectorAll('.slide-layer')].filter((e) => !e.classList.contains('base-layer'));
+  return layers.map((e, i) => (e.classList.contains('shown') ? i : -1)).filter((i) => i >= 0);
+}
+
 /** Finds candidate controls in the current state and classifies them. Nothing is clicked here. */
 export function discoverControls(args: { allowedOrigins: string[]; allowedPathPrefixes: string[]; deniedPatterns: string[]; maxAmbiguous: number }): RawControl[] {
   const visible = (el: Element) => {

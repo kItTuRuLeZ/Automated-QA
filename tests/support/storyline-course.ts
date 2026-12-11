@@ -83,7 +83,7 @@ const PLAYER = `
   var byId = {}; SLIDES.forEach(function (s) { byId[s.id] = s; });
   var stage = document.getElementById('slide');
   var menu = document.getElementById('outline-content');
-  var current = null, opened = {}, answered = false, timer = null;
+  var current = null, opened = {}, answered = false, timer = null, layerEl = {};
   SLIDES.forEach(function (s) {
     var d = document.createElement('div');
     d.className = 'cs-listitem listitem';
@@ -107,27 +107,37 @@ const PLAYER = `
     stage.appendChild(b);
     return b;
   }
-  function layer(l) {
-    var d = document.createElement('div');
-    d.className = 'slide-layer';
-    d.setAttribute('data-model-id', l.id);
-    d.setAttribute('role', 'dialog');
-    d.setAttribute('aria-label', l.label);
-    d.innerHTML = '<p>' + l.label + ' text.</p>';
-    var close = document.createElement('button');
-    close.className = 'acc-shadow-el acc-button';
-    close.id = 'acc-close-' + l.id;
-    close.innerHTML = '<span class="acc-text-wrapper"><p>Close</p></span>';
-    close.addEventListener('click', function () { d.remove(); });
-    d.appendChild(close);
-    stage.appendChild(d);
+  // Like the real player: every layer of the slide is drawn up front, in the order the slide file lists them, after the
+  // base layer, and showing one swaps its "hidden" class for "shown". Layer elements carry no id of their own.
+  function drawLayers() {
+    var base = document.createElement('div');
+    base.className = 'slide-layer base-layer shown';
+    stage.appendChild(base);
+    (current.layers || []).forEach(function (l) {
+      var d = document.createElement('div');
+      d.className = 'slide-layer hidden';
+      d.setAttribute('role', 'dialog');
+      d.setAttribute('aria-label', l.label);
+      d.innerHTML = '<p>' + l.label + ' text.</p>';
+      var close = document.createElement('button');
+      close.className = 'acc-shadow-el acc-button';
+      close.id = 'acc-close-' + l.id;
+      close.innerHTML = '<span class="acc-text-wrapper"><p>Close</p></span>';
+      close.addEventListener('click', function () { d.className = 'slide-layer hidden'; });
+      d.appendChild(close);
+      stage.appendChild(d);
+      layerEl[l.id] = d;
+    });
   }
+  function layer(l) { layerEl[l.id].className = 'slide-layer shown'; }
   function next(to, hidden) { return button('next-' + current.id, 'Next.png', function () { show(to); }, hidden); }
   function show(id) {
     clearTimeout(timer);
     current = byId[id];
     opened = {}; answered = false;
     stage.innerHTML = '<h2 class="slide-title">' + current.title + '</h2><p>Text on ' + current.title + '.</p>';
+    layerEl = {};
+    drawLayers();
     [].forEach.call(menu.children, function (m) {
       var on = m.getAttribute('data-ref').split('.').pop() === id;
       m.classList.toggle('cs-selected', on);
@@ -173,6 +183,8 @@ const STORY_HTML = `<!doctype html>
   #slide { position: relative; width: 900px; min-height: 400px; padding: 12px; background: #123; color: #fff; }
   .acc-shadow-el { display: block; margin: 6px 0; }
   .slide-layer { border: 1px solid #fff; padding: 6px; margin: 6px 0; }
+  .slide-layer.hidden { display: none; }
+  .slide-layer.base-layer { border: 0; padding: 0; margin: 0; }
 </style></head>
 <body>
   <nav id="outline-content" class="cs-outline" aria-label="Menu"></nav>

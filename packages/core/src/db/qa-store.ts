@@ -130,12 +130,13 @@ export class QaStore {
     })();
   }
 
-  markVisited(runId: string, unitId: string, stateId: string): boolean {
+  markVisited(runId: string, unitId: string, stateId: string, via?: 'natural' | 'assisted'): boolean {
     const row = this.db.prepare('SELECT visited_state_ids_json, visited_at FROM inventory_units WHERE run_id = ? AND id = ?').get(runId, unitId) as { visited_state_ids_json: string; visited_at: string | null } | undefined;
     if (!row) return false;
     const ids = JSON.parse(row.visited_state_ids_json) as string[];
     if (!ids.includes(stateId)) ids.push(stateId);
-    this.db.prepare('UPDATE inventory_units SET visited_at = COALESCE(visited_at, ?), visited_state_ids_json = ?, not_reached_reason = NULL WHERE run_id = ? AND id = ?').run(nowIso(), JSON.stringify(ids), runId, unitId);
+    // A natural visit stays natural; an assisted one is recorded only when there is no natural one.
+    this.db.prepare("UPDATE inventory_units SET visited_at = COALESCE(visited_at, ?), visited_state_ids_json = ?, not_reached_reason = NULL, visited_via = CASE WHEN visited_via = 'natural' THEN 'natural' ELSE COALESCE(?, visited_via) END WHERE run_id = ? AND id = ?").run(nowIso(), JSON.stringify(ids), via ?? null, runId, unitId);
     return true;
   }
 
@@ -386,6 +387,7 @@ interface UnitRow {
   discovered_at: string;
   visited_at: string | null;
   visited_state_ids_json: string;
+  visited_via?: string | null;
   not_reached_reason: string | null;
   sort_order: number;
 }
@@ -403,6 +405,7 @@ function toUnit(r: UnitRow): ContentUnit {
     revision: r.revision,
     discoveredAt: r.discovered_at,
     visitedAt: r.visited_at ?? undefined,
+    ...(r.visited_via === 'natural' || r.visited_via === 'assisted' ? { visitedVia: r.visited_via } : {}),
     visitedStateIds: JSON.parse(r.visited_state_ids_json) as string[],
     notReachedReason: r.not_reached_reason ?? undefined,
     order: r.sort_order,

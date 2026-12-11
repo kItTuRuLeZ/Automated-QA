@@ -184,6 +184,8 @@ export interface CoverageSummary {
   /** Strongest evidence of what the course contains. "unknown" means the inventory only holds what a browser happened to see. */
   discovery: { completeness: DiscoveryCompleteness; reason: string; byConfidence: Record<'high' | 'medium' | 'low', number>; bySource: Record<string, number>; revision: number };
   visit: Ratio;
+  /** Of the visited units, how many were reached only with a reviewer's behavior rule (none for scans before this was recorded). */
+  visitedAssisted: number;
   /** Terminal executed (passed + failed) over mapped applicable automated checks. */
   execution: Ratio;
   /** passed / (passed + failed). */
@@ -239,6 +241,7 @@ export function summarizeCoverage(input: CoverageInput): CoverageSummary {
   // Visits are counted on lessons, slides and screens. Blocks, layers and scenes are listed, not tracked one by one.
   const primary = units.filter((u) => isCountingUnit(u, units));
   const visited = primary.filter((u) => u.visitedAt).length;
+  const visitedAssisted = primary.filter((u) => u.visitedAt && u.visitedVia === 'assisted').length;
   const visit = ratio(visited, completeness === 'unknown' ? undefined : primary.length, completeness === 'unknown' ? `The total number of ${noun.plural} is not known, so there is no visit percentage. ${visited} found and visited so far.` : 'Nothing discovered.');
 
   const blocks = units.filter((u) => u.kind === 'block');
@@ -280,6 +283,7 @@ export function summarizeCoverage(input: CoverageInput): CoverageSummary {
       ? `${visited} ${visited === 1 ? noun.singular : noun.plural} visited of ${primary.length} found so far (the course's total is not known).`
       : `${visited} of ${primary.length} discovered ${noun.plural} visited.`,
   );
+  if (visitedAssisted) parts.push(`${visitedAssisted} of them ${visitedAssisted === 1 ? 'was' : 'were'} reached only with a behavior rule, not the way a learner would.`);
   parts.push(
     mapped.length === 0
       ? 'No automated checks were mapped.'
@@ -303,6 +307,7 @@ export function summarizeCoverage(input: CoverageInput): CoverageSummary {
   return {
     discovery: { completeness, reason, byConfidence, bySource, revision: units.reduce((m, u) => Math.max(m, u.revision), 0) },
     visit,
+    visitedAssisted,
     execution,
     passRate,
     interactions: { total: interactions.length, exercised: interactionRatio },

@@ -19,7 +19,7 @@ import { contentRoot } from '../adapters/content-root.js';
 import { parseDragItem, parseMediaItem, performDrag, resolveDragEnd } from '../adapters/drag.js';
 import { TRAVERSAL_RULES, newId, nowIso, sanitizeText, sanitizeUrl } from '@cqa/core';
 import { type CandidateAction, GenericHtmlAdapter } from '../adapters/generic-html.js';
-import { type StateSnapshot, snapshotState, surfaceScan } from '../adapters/dom-scripts.js';
+import { type StateSnapshot, shownStorylineLayers, snapshotState, surfaceScan } from '../adapters/dom-scripts.js';
 import type { BlockedConnection } from '../net/egress-proxy.js';
 import { blocksScrolledIntoView, controlsSettled } from '../adapters/rise.js';
 import { type RiseQuestion, answerRiseKnowledgeChecks, loadRiseQuestions } from '../adapters/rise-answers.js';
@@ -27,7 +27,9 @@ import { isAbort } from './capture.js';
 import type { KeyboardPassInput } from './keyboard.js';
 import { type NewCheck, type NewFinding, assertionKey, check, dedupe, finding, hostOf, truncate } from './helpers.js';
 
-type Candidate = CandidateAction & { rawHref?: string };
+/** `assisted`: a step from a reviewer's behavior rule, not something the course itself offers a learner. */
+type Candidate = CandidateAction & { rawHref?: string; assisted?: boolean };
+const viaOf = (path: readonly Candidate[]): 'natural' | 'assisted' => (path.some((p) => p.assisted) ? 'assisted' : 'natural');
 
 interface Node {
   state: CourseState;
@@ -120,6 +122,11 @@ export class Traversal {
   private readonly frameControls = new Map<string, number>();
   /** In-slide buttons that took the learner to another slide (a branch), found while revealing a slide's controls. */
   private readonly branches = new WeakMap<object, Candidate[]>();
+  /** Slides (lessonIds) the walk has already reached. A click that lands on one of these went back, not down a branch. */
+  private readonly seenLessons = new Set<string>();
+  /** NAV-004 results from reveal clicks, added to the walk's checks at the end. */
+  private readonly layerChecks: NewCheck[] = [];
+  private viewportName: string | undefined;
 
   constructor(
     private readonly deps: {
@@ -144,7 +151,9 @@ export class Traversal {
       autoAnswer?: boolean;
       gates?: ReadonlyArray<{ title: string; unitMatch: string; items: ReadonlyArray<{ label: string; locator?: string }>; ordered: boolean }>;
       /** Called once per reached state while the page shows it (per-state content checks). */
-      onStateReady?: (state: CourseState, reproductionSteps: string[], pathKey: string) => Promise<void>;
+      onStateReady?: (state: CourseState, reproductionSteps: string[], pathKey: string, via: 'natural' | 'assisted') => Promise<void>;
+      /** Storyline: the layers (positions among the slide's non-base layers) seen showing on a slide. */
+      onLayersShown?: (lessonId: string, positions: number[]) => void;
       /** Called with every control found on a state (including the ones that will not be clicked), so interactions can be inventoried. */
       onActions?: (state: CourseState, candidates: readonly CandidateAction[]) => void;
       /** Keyboard activation of recognized controls (Phase 3); optional. */
@@ -157,6 +166,7 @@ export class Traversal {
     const page = ctx.page as Page;
     const { budgets, redaction } = ctx.config;
     const viewportName = ctx.viewport.name;
+    this.viewportName = viewportName;
     // The page itself, or the frame that holds the lesson when the page is only a wrapper (see content-root.ts).
     let cur: Page = page;
     const refresh = async () => {
@@ -207,7 +217,15 @@ export class Traversal {
         await page.waitForTimeout(150);
       }
     };
-    const snap = () => cur.evaluate(snapshotState);
+    // Every look at a Storyline slide also notes which of its layers are showing, so a layer that opened counts as seen.
+    const snap = async (): Promise<StateSnapshot> => {
+      const s = await cur.evaluate(snapshotState);
+      if (this.deps.navigationOnly && s.lessonId && this.deps.onLayersShown) {
+        const shown = await cur.evaluate(shownStorylineLayers).catch(() => [] as number[]);
+        if (shown.length) this.deps.onLayersShown(s.lessonId, shown);
+      }
+      return s;
+    };
     const timeLeft = () => this.deps.deadline - Date.now() > 0;
 
     const execute = async (a: Candidate) => {
@@ -227,9 +245,13 @@ export class Traversal {
       else {
         const loc = cur.locator(a.locator!).first();
         // Storyline's transparent assistive buttons sit under a graphic layer that takes the pointer; they are still the control the learner uses.
-        const shadow = a.adapter === 'gate-rule' || (await loc.evaluate((el) => el.classList.contains('acc-shadow-el')).catch(() => false));
+        const isShadow = await loc.evaluate((el) => el.classList.contains('acc-shadow-el')).catch(() => false);
+        const shadow = a.adapter === 'gate-rule' || isShadow;
         if (shadow) (a as Candidate & { force?: boolean }).force = true;
-        await loc.click({ timeout: budgets.actionTimeoutMs, force: shadow });
+        // A pointer click at a shadow button's position can land on whatever the slide draws there (another layer, the
+        // frame's Back arrow). Activating the button itself is what a keyboard or screen reader user does, and reaches its trigger.
+        if (isShadow) await loc.evaluate((el) => (el as HTMLElement).click(), undefined, { timeout: budgets.actionTimeoutMs });
+        else await loc.click({ timeout: budgets.actionTimeoutMs, force: shadow });
       }
       await settle();
     };
@@ -288,7 +310,7 @@ export class Traversal {
     const states: CourseState[] = [root.state];
     const pages = new Set([pageKey(rootSnap.url)]);
     onState(root.state);
-    await this.deps.onStateReady?.(root.state, describePath([]), pathKeyOf([]));
+    await this.deps.onStateReady?.(root.state, describePath([]), pathKeyOf([]), 'natural');
     const queue: Node[] = [root];
     const followed = new Set<string>();
     let stop = false;
@@ -299,6 +321,7 @@ export class Traversal {
 
     while (queue.length && !stop) {
       const node = queue.shift()!;
+      if (node.snap.lessonId) this.seenLessons.add(node.snap.lessonId);
       if (!timeLeft()) {
         budgetsReached.add('budget_runtime');
         break;
@@ -588,6 +611,7 @@ export class Traversal {
               },
             };
             nodes.set(strictKey(after), target);
+            if (after.lessonId) this.seenLessons.add(after.lessonId);
             states.push(target.state);
             pages.add(pageKey(after.url));
             createdNew = true;
@@ -602,7 +626,7 @@ export class Traversal {
           const shot = await screenshot(`State reached by ${stepText(cand)}`, target.state.id);
           void shot;
           onState(target.state);
-          await this.deps.onStateReady?.(target.state, describePath(target.path), pathKeyOf(target.path));
+          await this.deps.onStateReady?.(target.state, describePath(target.path), pathKeyOf(target.path), viaOf(target.path));
           // A slide reached with Next is explored at once, while the browser is still on it; everything else waits its turn.
           if ((this.deps.navigationOnly || this.deps.walkOnly) && cand.kind === 'next') queue.unshift(target);
           else queue.push(target);
@@ -765,7 +789,7 @@ export class Traversal {
     return {
       engine: this.id,
       engineVersion: this.version,
-      checkResults: checks,
+      checkResults: [...checks, ...this.layerChecks],
       findings,
       coverage,
       errors,
@@ -852,17 +876,28 @@ export class Traversal {
       for (const c of [...pending]) {
         if (Date.now() >= until) break;
         const before = strictKey(await snap());
+        const layersBefore = this.deps.navigationOnly ? await cur.evaluate(shownStorylineLayers).catch(() => undefined) : undefined;
+        const t0 = Date.now();
         const loc = cur.locator(c.locator!).first();
-        // Shadow buttons can sit outside the viewport; a DOM click still reaches the slide's trigger.
-        const clicked = await loc.click({ timeout: 2_000, force: true }).then(() => true, () => loc.evaluate((el) => (el as HTMLElement).click()).then(() => true, () => false));
+        // Activate the button itself: a pointer click at its position can land on a graphic drawn over it (or the frame's
+        // Back arrow), and shadow buttons can sit outside the viewport.
+        const clicked = await loc.evaluate((el) => (el as HTMLElement).click(), undefined, { timeout: 2_000 }).then(() => true, () => loc.click({ timeout: 2_000, force: true }).then(() => true, () => false));
         if (!clicked) continue;
         await page.waitForTimeout(1_500);
         // It left the slide (a course-frame Back or menu button): stop; the walk restores the slide from its path.
         const now = await snap().catch(() => undefined);
         if (now?.lessonId && node.snap.lessonId && now.lessonId !== node.snap.lessonId) {
-          // A button on the slide itself that moves on is a branch: keep it to walk like Next, come back, and go on.
+          // A button on the slide itself that moves on to a slide not reached yet is a branch: keep it to walk like Next,
+          // come back, and go on. One that lands on a slide already reached went back (or to the menu): not a branch.
           // Controls of the course frame were left out above (found on several slides), so this is the slide's own.
-          if (back) {
+          if (back && this.seenLessons.has(now.lessonId)) {
+            pending.splice(pending.indexOf(c), 1);
+            if (steps.length) node.path = [...node.path, ...steps.splice(0)];
+            if (await back()) {
+              opened = true;
+              break;
+            }
+          } else if (back) {
             pending.splice(pending.indexOf(c), 1);
             const found = this.branches.get(node) ?? [];
             found.push({ ...c, kind: 'next', reason: undefined, reasonDetail: undefined, targetDescription: `Branch: ${c.targetDescription}` } as Candidate);
@@ -880,6 +915,18 @@ export class Traversal {
         // A hotspot that opens starts its narration (or at least changes the slide); a locked one does neither.
         const narrating = await playing();
         if (!narrating && strictKey(await snap()) === before) continue;
+        // NAV-004: the click did something. Did a layer of the slide open? Only a layer seen opening passes; any other
+        // change cannot be judged from outside, and says so.
+        if (layersBefore) {
+          const after = await cur.evaluate(shownStorylineLayers).catch(() => undefined);
+          const opened = after?.some((i) => !layersBefore.includes(i));
+          const where = node.state.lessonTitle ?? node.state.title ?? node.state.url;
+          this.layerChecks.push(
+            opened
+              ? check('NAV-004' as RuleId, 'passed', Date.now() - t0, [], { stateId: node.state.id, viewportName: this.viewportName, targetKey: c.locator })
+              : check('NAV-004' as RuleId, 'inconclusive', Date.now() - t0, [], { stateId: node.state.id, viewportName: this.viewportName, targetKey: c.locator, reason: 'not_applicable_to_surface', reasonDetail: `Clicking ${c.targetDescription} on "${where}" changed the slide, but no layer was seen opening, so whether it opens its layer could not be judged.` }),
+          );
+        }
         // The next hotspot usually unlocks when this one's narration ends.
         for (const stopAt = Math.min(until, Date.now() + 90_000); narrating && Date.now() < stopAt && (await playing()); ) await page.waitForTimeout(1_000);
         await page.waitForTimeout(1_000);
@@ -1009,6 +1056,8 @@ export class Traversal {
     if (!use) return;
     this.gated.add(node);
     const gateRule = use;
+    // The scan's own automatic answer is what a learner does; only a reviewer's rule makes the visit assisted.
+    const assisted = Boolean(gate);
     const steps: Candidate[] = [];
     for (const item of gateRule.items) {
       if (parseMediaItem(item.label)) {
@@ -1030,7 +1079,7 @@ export class Traversal {
           return;
         }
         await settle();
-        steps.push({ fromStateId: node.state.id, kind: 'click', locator: from, adapter: 'gate-rule', targetDescription: `${gateRule.title}: drag "${drag.from}" to "${drag.to}"`, dragTo: to } as Candidate);
+        steps.push({ fromStateId: node.state.id, kind: 'click', locator: from, adapter: 'gate-rule', assisted, targetDescription: `${gateRule.title}: drag "${drag.from}" to "${drag.to}"`, dragTo: to } as Candidate);
         continue;
       }
       const selector = await resolveItem(cur, item);
@@ -1045,7 +1094,7 @@ export class Traversal {
         return;
       }
       await settle();
-      steps.push({ fromStateId: node.state.id, kind: 'click', locator: selector, adapter: 'gate-rule', targetDescription: `${gateRule.title}: ${item.label}` });
+      steps.push({ fromStateId: node.state.id, kind: 'click', locator: selector, adapter: 'gate-rule', assisted, targetDescription: `${gateRule.title}: ${item.label}` } as Candidate);
     }
     if (steps.length) {
       node.path = [...node.path, ...steps];

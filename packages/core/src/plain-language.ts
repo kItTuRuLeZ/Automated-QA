@@ -58,6 +58,7 @@ const OWN: Record<string, PlainText & { keepTitle?: boolean }> = {
   'NAV-001': { issue: '', keepTitle: true, change: 'Fix the control so it shows its content when clicked and reports its open or selected state.' },
   'NAV-002': { issue: '', keepTitle: true, change: 'Check whether this control should do something at this point. If it should, fix it; if not, no action is needed.' },
   'NAV-003': { issue: 'A dialog could not be closed with its close button', change: 'Make the close button hide the dialog and return focus to the control that opened it.' },
+  'NAV-004': { issue: 'A hotspot did not show a layer when clicked', change: 'Check by hand that the hotspot opens the content it should.' },
   'COV-001': { issue: '', keepTitle: true, change: 'Test these controls by hand. The scanner did not click them.' },
   'COV-002': { issue: 'An embedded frame was not checked', change: 'Review the frame content by hand.' },
   'COV-003': { issue: 'Canvas content could not be checked', change: 'Review this content by hand. Text and images drawn on a canvas are invisible to automated checks.' },

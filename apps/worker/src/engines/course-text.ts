@@ -34,7 +34,7 @@ export async function visibleScreenText(page: Page): Promise<string> {
  * Fetches a course file. Addresses outside the scan's scope (course data is untrusted and may name any host) are not
  * fetched. Redirects are followed one at a time, so each address is checked before it is requested.
  */
-async function fetchText(page: Page, url: string, inScope: (url: string) => boolean): Promise<string | undefined> {
+export async function fetchText(page: Page, url: string, inScope: (url: string) => boolean): Promise<string | undefined> {
   try {
     let at = url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

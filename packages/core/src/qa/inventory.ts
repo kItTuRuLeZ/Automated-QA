@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ContentUnit, CourseState, UnitKind } from '@cqa/shared';
 import type { ManifestItem, PackageInspection } from '../package/inspect.js';
+import type { OutlineEntry } from '../package/authoring.js';
 
 /**
  * Builds the course inventory from the strongest evidence available: the package manifest, the authoring tool's own
@@ -77,25 +78,27 @@ export function unitsFromPackage(inspection: PackageInspection, launchKey?: stri
     }
   }
   const tool = inspection.authoringTool;
-  if (tool?.outline?.length) {
-    const root = launchUnit;
-    const sourceKind: 'authoring_export' = 'authoring_export';
-    for (const e of tool.outline) {
-      const kind: UnitKind = e.kind === 'lesson' ? 'lesson' : e.kind === 'block' ? 'block' : e.kind === 'scene' ? 'scene' : e.kind === 'slide' ? 'slide' : 'layer';
-      out.push({
-        id: unitId(kind, e.id),
-        kind,
-        title: e.title,
-        titleIsFallback: e.titleIsFallback,
-        sourceId: e.id,
-        parentId: e.parentId ? unitId(parentKind(e.kind), e.parentId) : root,
-        source: sourceKind,
-        confidence: 'high',
-        order: order++,
-      });
-    }
-  }
+  if (tool?.outline?.length) out.push(...unitsFromOutline(tool.outline, launchUnit, order));
   return { units: out, launchUnitId: launchUnit };
+}
+
+/** Units for an authoring tool's outline (Rise lessons and blocks, Storyline scenes, slides and layers), in its order. */
+export function unitsFromOutline(outline: readonly OutlineEntry[], root?: string, firstOrder = 0): NewUnit[] {
+  let order = firstOrder;
+  return outline.map((e) => {
+    const kind: UnitKind = e.kind === 'lesson' ? 'lesson' : e.kind === 'block' ? 'block' : e.kind === 'scene' ? 'scene' : e.kind === 'slide' ? 'slide' : 'layer';
+    return {
+      id: unitId(kind, e.id),
+      kind,
+      title: e.title,
+      titleIsFallback: e.titleIsFallback,
+      sourceId: e.id,
+      parentId: e.parentId ? unitId(parentKind(e.kind), e.parentId) : root,
+      source: 'authoring_export' as const,
+      confidence: 'high' as const,
+      order: order++,
+    };
+  });
 }
 
 const parentKind = (k: 'lesson' | 'block' | 'scene' | 'slide' | 'layer'): UnitKind => (k === 'block' ? 'lesson' : k === 'slide' ? 'scene' : k === 'layer' ? 'slide' : 'lesson');

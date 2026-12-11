@@ -376,4 +376,11 @@ ALTER TABLE course_packages ADD COLUMN version INTEGER;
 ALTER TABLE course_packages ADD COLUMN revision_of TEXT;
 CREATE INDEX idx_course_packages_course ON course_packages(course_key);`,
   },
+  {
+    // Additive. How a browser first got to a unit: 'natural' (the course's own Next, branch buttons, answers) or
+    // 'assisted' (a reviewer's behavior rule). Older scans have no value and show no such split.
+    version: 11,
+    name: 'unit_visited_via',
+    sql: `ALTER TABLE inventory_units ADD COLUMN visited_via TEXT;`,
+  },
 ];

@@ -11,6 +11,8 @@ import type { CandidateAction } from './adapters/generic-html.js';
 export class RunRecorder {
   private heartbeatTimer: NodeJS.Timeout | undefined;
   private launchUnitId: string | undefined;
+  /** Storyline slides (by source id) no other slide leads to: a learner reaches them only from the menu. */
+  readonly menuOnly = new Set<string>();
   private finalized = false;
 
   constructor(
@@ -56,7 +58,7 @@ export class RunRecorder {
   }
 
   /** A browser is showing this state. Records the visit against the unit the state belongs to. */
-  stateReached(state: CourseState): void {
+  stateReached(state: CourseState, via?: 'natural' | 'assisted'): void {
     const known = this.qa.listUnits(this.runId);
     const hit = unitForState(state, known);
     let unitId = hit.existingId;
@@ -67,7 +69,7 @@ export class RunRecorder {
       for (const u of added) this.qa.appendEvent(this.runId, 'unit_discovered', { unitId: u.id, title: u.title, kind: u.kind, source: u.source, revision });
     }
     if (!unitId) return;
-    this.qa.markVisited(this.runId, unitId, state.id);
+    this.qa.markVisited(this.runId, unitId, state.id, via);
     const unit = this.qa.getUnit(this.runId, unitId);
     this.qa.appendEvent(this.runId, 'unit_entered', { unitId, title: unit?.title, stateId: state.id, depth: state.depth, url: state.url });
     this.qa.setActivity(this.runId, `Checking ${unit?.title ?? 'a screen'}`, { unitId });
@@ -105,6 +107,28 @@ export class RunRecorder {
     }
   }
 
+  private readonly layersSeen = new Set<string>();
+
+  /** Storyline layers seen showing on a slide (positions among its layers, in the order its file lists them). */
+  layersShown(lessonId: string, positions: readonly number[]): void {
+    const fresh = positions.filter((i) => !this.layersSeen.has(`${lessonId}:${i}`));
+    if (!fresh.length) return;
+    const all = this.qa.listUnits(this.runId);
+    const slide = all.find((u) => u.kind === 'slide' && u.sourceId === lessonId);
+    if (!slide) return;
+    const layers = all.filter((u) => u.kind === 'layer' && u.parentId === slide.id).sort((a, b) => a.order - b.order);
+    // Until the slide itself is recorded as reached there is no state to tie the layer to; a later look tries again.
+    const stateId = slide.visitedStateIds.at(-1);
+    if (!stateId) return;
+    let changed = false;
+    for (const i of fresh) {
+      this.layersSeen.add(`${lessonId}:${i}`);
+      const layer = layers[i];
+      if (layer) changed = this.qa.markVisited(this.runId, layer.id, stateId) || changed;
+    }
+    if (changed) this.qa.recount(this.runId);
+  }
+
   /** The last primary screen a browser showed, in course order. */
   lastVisitedTitle(): string | undefined {
     const all = this.qa.listUnits(this.runId);
@@ -112,9 +136,9 @@ export class RunRecorder {
   }
 
   /** Unreached units get a reason where one is known. */
-  explainUnreached(reason: (unitTitle: string) => string): void {
+  explainUnreached(reason: (unit: { title: string; sourceId?: string }) => string): void {
     const all = this.qa.listUnits(this.runId);
-    for (const u of all) if (!u.visitedAt && (isPrimaryUnit(u, all) || isCountingUnit(u, all))) this.qa.setNotReached(this.runId, u.id, reason(u.title));
+    for (const u of all) if (!u.visitedAt && (isPrimaryUnit(u, all) || isCountingUnit(u, all))) this.qa.setNotReached(this.runId, u.id, reason(u));
   }
 
   /**

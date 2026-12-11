@@ -59,9 +59,35 @@ describe('a Storyline course with hotspots, a question gate, a branch and an unr
     const units = qa.listUnits(run.id);
     const slides = units.filter((u) => u.kind === 'slide');
     const layers = units.filter((u) => u.kind === 'layer');
-    // eslint-disable-next-line no-console
-    console.log('REPORT', JSON.stringify({ status: run.status, slides: slides.map((u) => [u.title, Boolean(u.visitedAt), u.notReachedReason?.slice(0, 120)]), layers: layers.map((u) => [u.title, Boolean(u.visitedAt)]) }, null, 1));
+    expect(run.status).toBe('completed');
+    // Every scene, slide and layer the export lists, including the layers kept in each slide's own file.
+    expect(units.filter((u) => u.kind === 'scene')).toHaveLength(2);
     expect(slides.map((u) => u.title)).toEqual(SLIDES.map((s) => s.title));
-    expect(layers).toHaveLength(SLIDES.reduce((n, s) => n + (s.layers?.length ?? 0), 0));
+    expect(layers.map((u) => u.parentId)).toEqual(SLIDES.flatMap((s) => (s.layers ?? []).map(() => slides.find((x) => x.sourceId === s.id)!.id)));
+    // The walk got past the late Next, the hotspots and the question gate, and took both paths of the branch.
+    const reached = slides.filter((u) => u.visitedAt).map((u) => u.title);
+    expect(reached).toEqual(['Launch', 'Welcome', 'Hotspots', 'Question', 'Choose a path', 'Path A', 'Path B', 'Summary']);
+    // All of it the way a learner would: Next, hotspots, answers and branch buttons, no reviewer rule.
+    expect(new Set(slides.filter((u) => u.visitedAt).map((u) => u.visitedVia))).toEqual(new Set(['natural']));
+    // Every layer that opened counts as seen: the three hotspot layers, and both answer feedback layers (the first try is wrong).
+    expect(layers.filter((u) => u.visitedAt).map((u) => u.title)).toEqual(layers.map((u) => u.title));
+    // NAV-004: each hotspot clicked to unlock Next was seen opening its layer.
+    const nav4 = h.store.listCheckResults(run.id).filter((c) => c.ruleId === 'NAV-004');
+    expect(nav4.length).toBeGreaterThanOrEqual(3);
+    expect(nav4.every((c) => c.outcome === 'passed')).toBe(true);
+    // The slide only the menu reaches is not reached, and says why in plain words.
+    const bonus = slides.find((u) => u.title === 'Bonus')!;
+    expect(bonus.visitedAt).toBeUndefined();
+    expect(bonus.notReachedReason).toMatch(/reaches it only from the course menu/);
+    // Both paths were taken by their own buttons, each from the branch slide restored afresh.
+    const branchClicks = h.store.listActions(run.id).filter((a) => a.targetDescription.startsWith('Branch:'));
+    expect(branchClicks.map((a) => [a.targetDescription, a.outcome])).toEqual([
+      ['Branch: button "Path A"', 'succeeded'],
+      ['Branch: button "Path B"', 'succeeded'],
+    ]);
+    // Never "complete" or a clean finish while a slide was missed.
+    const cov = (await app.inject({ method: 'GET', url: `/api/runs/${run.id}/coverage`, headers: { host: HOST } })).json().coverage;
+    expect(cov.visit).toMatchObject({ numerator: 8, denominator: 9 });
+    expect(qa.getProgress(run.id)!.stage).toBe('completed_with_gaps');
   });
 });

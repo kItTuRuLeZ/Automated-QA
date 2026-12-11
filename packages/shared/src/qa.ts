@@ -110,6 +110,11 @@ export interface ContentUnit {
   discoveredAt: string;
   /** Set when a browser actually showed this unit. Discovery alone never sets it. */
   visitedAt?: string;
+  /**
+   * How a browser got to it: 'natural' is the way a learner would (the course's own Next, a branch button, an answer);
+   * 'assisted' needed a reviewer's behavior rule. A natural visit is never downgraded by a later assisted one.
+   */
+  visitedVia?: 'natural' | 'assisted';
   visitedStateIds: string[];
   /** Why a known unit was not reached, when known. */
   notReachedReason?: string;

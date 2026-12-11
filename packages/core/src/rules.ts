@@ -161,6 +161,21 @@ export const TRAVERSAL_RULES: readonly RuleDefinition[] = [
     limitations: ['Requires a recognizable close control (Close, Dismiss, ×, OK, Done, Cancel).'],
   }),
   rule({
+    id: 'NAV-004',
+    name: 'Hotspot opens its layer',
+    category: 'navigation',
+    defaultFindingType: 'manual_review',
+    defaultSeverity: 'low',
+    defaultConfidence: 'medium',
+    phase: 2,
+    applicability: 'Storyline slides where the walk clicked a slide control to unlock Next',
+    evidenceCollected: ['Slide', 'Control clicked', 'Layers showing before and after the click'],
+    limitations: [
+      'Passes only when a layer of the slide is seen opening after the click. A click that changes the slide in another way cannot be judged and is reported as such.',
+      'Whether the layer closes again is not checked.',
+    ],
+  }),
+  rule({
     id: 'COV-001',
     name: 'Unsafe or ambiguous action skipped',
     category: 'coverage',

@@ -53,6 +53,8 @@ export interface OutlineEntry {
   parentId?: string;
   /** Rise block type, or Storyline slide number, for the reviewer. */
   detail?: string;
+  /** Storyline: no other slide links to this one (by the export's slide map), so a learner reaches it only from the menu. */
+  menuOnly?: boolean;
 }
 
 const stripTags = (s: string): string => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
@@ -172,9 +174,9 @@ interface StorylineScene {
   slides?: StorylineSlide[];
 }
 
-/** The JSON a Storyline data file passes to globalProvideData('<kind>', '...'), or undefined when the file is not one. */
-function storylinePayload<T>(file: string, kind: 'data' | 'slide'): T | undefined {
-  const raw = safeRead(file, 16 * 1024 * 1024)?.replace(/^﻿/, '');
+/** The JSON a Storyline data file's text passes to globalProvideData('<kind>', '...'), or undefined when it is not one. */
+function parseStorylinePayload<T>(text: string | undefined, kind: 'data' | 'slide'): T | undefined {
+  const raw = text?.replace(/^﻿/, '');
   const m = raw ? (kind === 'data' ? /globalProvideData\(\s*'data'\s*,\s*'([\s\S]*)'\s*\)\s*;?\s*$/ : /globalProvideData\(\s*'slide'\s*,\s*'([\s\S]*)'\s*\)\s*;?\s*$/).exec(raw) : null;
   if (!m) return undefined;
   try {
@@ -186,26 +188,52 @@ function storylinePayload<T>(file: string, kind: 'data' | 'slide'): T | undefine
   }
 }
 
+type StorylineData = { scenes?: StorylineScene[]; slideMap?: { slideRefs?: Array<{ id?: string; linksTo?: Array<{ id?: string }> }> } };
+
 /**
  * A slide's layers other than its base layer. Older exports list them in data.js with isBaseLayer false. Recent ones list
  * only the base layer there and keep the rest in the slide's own file (html5url), where a layer has no isBaseLayer flag.
  */
-function storylineLayers(root: string, slide: StorylineSlide): StorylineLayer[] {
+function storylineLayers(slide: StorylineSlide, readSlide: (html5url: string) => string | undefined): StorylineLayer[] {
   const listed = (slide.slideLayers ?? []).filter((ly) => ly.isBaseLayer === false);
   if (listed.length || !slide.html5url) return listed;
-  const base = path.resolve(root);
-  const file = path.resolve(base, slide.html5url);
-  // Only a file inside the package is read.
-  const rel = path.relative(base, file);
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return [];
-  const own = storylinePayload<{ slideLayers?: StorylineLayer[] }>(file, 'slide');
+  const own = parseStorylinePayload<{ slideLayers?: StorylineLayer[] }>(readSlide(slide.html5url), 'slide');
   return (own?.slideLayers ?? []).filter((ly) => ly.isBaseLayer !== true);
+}
+
+/**
+ * The per-slide files (html5url, relative to the course folder) a Storyline data.js names. A link scan fetches these
+ * before building the outline with storylineOutlineFromText. Empty when the text is not a Storyline data file.
+ */
+export function storylineSlideFiles(dataText: string): string[] {
+  const data = parseStorylinePayload<StorylineData>(dataText, 'data');
+  return (data?.scenes ?? []).flatMap((sc) => (sc.isMessageScene ? [] : (sc.slides ?? []).map((sl) => sl.html5url).filter((u): u is string => Boolean(u))));
 }
 
 /** Scenes, slides and layers from html5/data/js/data.js (a JSON string passed to globalProvideData). Player prompt scenes are skipped. */
 function storylineOutline(root: string): OutlineEntry[] | undefined {
-  const data = storylinePayload<{ scenes?: StorylineScene[] }>(path.join(root, 'html5', 'data', 'js', 'data.js'), 'data');
+  const base = path.resolve(root);
+  return storylineOutlineFromText(safeRead(path.join(root, 'html5', 'data', 'js', 'data.js'), 16 * 1024 * 1024), (html5url) => {
+    const file = path.resolve(base, html5url);
+    // Only a file inside the package is read.
+    const rel = path.relative(base, file);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
+    return safeRead(file, 16 * 1024 * 1024);
+  });
+}
+
+/**
+ * The same outline from data.js text and a reader of each slide's own file (by its html5url), so a link scan can build it
+ * from files fetched behind the link. Undefined when the text is not a Storyline data file.
+ */
+export function storylineOutlineFromText(dataText: string | undefined, readSlide: (html5url: string) => string | undefined): OutlineEntry[] | undefined {
+  const data = parseStorylinePayload<StorylineData>(dataText, 'data');
   if (!data) return undefined;
+  // The slide map lists, for each slide ("<scene>.<slide>"), the slides its buttons and triggers lead to. A slide no
+  // other slide leads to is reached only from the menu. Without a slide map nothing is concluded.
+  const refs = data.slideMap?.slideRefs;
+  const linkedTo = refs ? new Set(refs.flatMap((r) => (r.linksTo ?? []).map((l) => l.id?.split('.').pop()))) : undefined;
+  const first = (data.scenes ?? []).find((sc) => !sc.isMessageScene && sc.id)?.slides?.[0]?.id;
   const out: OutlineEntry[] = [];
   (data.scenes ?? []).forEach((sc, si) => {
     if (sc.isMessageScene || !sc.id) return;
@@ -213,8 +241,8 @@ function storylineOutline(root: string): OutlineEntry[] | undefined {
     (sc.slides ?? []).forEach((sl, i) => {
       if (!sl.id) return;
       const title = stripTags(sl.title ?? '');
-      out.push({ kind: 'slide', id: sl.id, title: title || `Slide ${sl.slideNumberInScene ?? i + 1}`, titleIsFallback: !title, parentId: sc.id, detail: sl.lmsId });
-      storylineLayers(root, sl).forEach((ly, k) => {
+      out.push({ kind: 'slide', id: sl.id, title: title || `Slide ${sl.slideNumberInScene ?? i + 1}`, titleIsFallback: !title, parentId: sc.id, detail: sl.lmsId, ...(linkedTo && sl.id !== first && !linkedTo.has(sl.id) ? { menuOnly: true } : {}) });
+      storylineLayers(sl, readSlide).forEach((ly, k) => {
         const lt = stripTags(ly.title ?? '');
         out.push({ kind: 'layer', id: ly.id ?? `${sl.id}-layer-${k + 1}`, title: lt || `Layer ${k + 1}`, titleIsFallback: !lt, parentId: sl.id });
       });
