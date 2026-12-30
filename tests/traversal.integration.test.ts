@@ -39,8 +39,10 @@ const ruleFindings = (findings: Finding[], ruleId: string) => findings.filter((f
 
 describe('bounded traversal against fixtures', () => {
   it('SPA lessons: follows Next/Back through hash-routed lessons and records each lesson as a state', async () => {
-    const { run, states, actions, findings } = await scan('spa-lessons/');
+    const { run, states, actions, findings, checks } = await scan('spa-lessons/');
     expect(run.status).toBe('completed');
+    // The Storyline hotspot check has nothing to judge here, and says so rather than counting as a check that did not run.
+    expect(checks.filter((c) => c.ruleId === 'NAV-004').map((c) => c.outcome)).toEqual(['not_applicable']);
     const lessonIds = new Set(states.map((s) => s.lessonId).filter(Boolean));
     expect(lessonIds).toEqual(new Set(['2', '3', '1']));
     expect(actionsFor(actions, 'Next').every((a) => a.outcome === 'succeeded')).toBe(true);

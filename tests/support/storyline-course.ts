@@ -8,7 +8,7 @@
  * What the course contains, so a scan's result can be checked against it:
  *   Scene A: s1 Launch -> s2 Welcome (Next appears after a short "narration") -> s3 Hotspots (three hotspots each open a
  *            layer; Next appears once all three were opened) -> s4 Question (Next unlocks only after the right answer)
- *            -> s5 Choose a path (two buttons branch to s6 or s7)
+ *            -> s5 Choose a path (two buttons branch to s6 or s7; a Next to s8 appears once both were seen)
  *   Scene B: s6 Path A -> s8 Summary; s7 Path B -> s8 Summary; s9 Bonus is listed but nothing links to it, so a learner
  *            reaches it only through the menu.
  */
@@ -28,7 +28,9 @@ export const SLIDES: SlideDef[] = [
   { id: 's2', scene: 'sA', title: 'Welcome', linksTo: ['s3', 's1'] },
   { id: 's3', scene: 'sA', title: 'Hotspots', linksTo: ['s4', 's2'], layers: [{ id: 'l31', label: 'Detail one' }, { id: 'l32', label: 'Detail two' }, { id: 'l33', label: 'Detail three' }] },
   { id: 's4', scene: 'sA', title: 'Question', linksTo: ['s5', 's3'], layers: [{ id: 'l41', label: 'Correct' }, { id: 'l42', label: 'Incorrect' }] },
-  { id: 's5', scene: 'sA', title: 'Choose a path', linksTo: ['s6', 's7', 's4'] },
+  // Next also appears once both paths were seen, so it shows up while the scan is trying the branch buttons: the
+  // branches must still be walked.
+  { id: 's5', scene: 'sA', title: 'Choose a path', linksTo: ['s6', 's7', 's8', 's4'] },
   { id: 's6', scene: 'sB', title: 'Path A', linksTo: ['s8'] },
   { id: 's7', scene: 'sB', title: 'Path B', linksTo: ['s8'] },
   { id: 's8', scene: 'sB', title: 'Summary', linksTo: [] },
@@ -165,8 +167,13 @@ const PLAYER = `
         if (right) n4.style.visibility = 'visible';
       });
     }
-    if (id === 's5') { button('patha', 'Path A', function () { show('s6'); }); button('pathb', 'Path B', function () { show('s7'); }); }
-    if (id === 's6' || id === 's7') next('s8');
+    if (id === 's5') {
+      button('patha', 'Path A', function () { show('s6'); });
+      button('pathb', 'Path B', function () { show('s7'); });
+      // Next shows once both paths have been seen (kept for the browser tab, as a player's resume data would be).
+      next('s8', !(sessionStorage.getItem('seen-s6') && sessionStorage.getItem('seen-s7')));
+    }
+    if (id === 's6' || id === 's7') { sessionStorage.setItem('seen-' + id, '1'); next('s8'); }
   }
   show('s1');
 })();

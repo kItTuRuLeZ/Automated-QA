@@ -280,7 +280,8 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
     // A Storyline course opened from a link lists its scenes, slides and layers from its own data files, as a package
     // does, so its total is known before the walk. Every address is checked against the scan's scope first.
     if (run.config.target.kind !== 'package' && out.platform === 'storyline' && out.state && !out.navigationFailed && !out.outOfScope) {
-      const outline = await storylineOutlineFromLink(page, (u) => deps.policy.inScope(new URL(u), run.config.scope).ok).catch(() => undefined);
+      // Bounded so a slow server cannot use the walk's time: at most two minutes, or a tenth of the scan's time if less.
+      const outline = await storylineOutlineFromLink(page, (u) => deps.policy.inScope(new URL(u), run.config.scope).ok, { deadline: Date.now() + Math.min(120_000, run.config.budgets.maxRuntimeMs / 10), signal: controller.signal }).catch(() => undefined);
       stopIfAborted();
       if (outline) {
         rec.seedUnits(unitsFromOutline(outline));

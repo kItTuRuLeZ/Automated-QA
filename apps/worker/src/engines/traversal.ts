@@ -245,7 +245,7 @@ export class Traversal {
       else {
         const loc = cur.locator(a.locator!).first();
         // Storyline's transparent assistive buttons sit under a graphic layer that takes the pointer; they are still the control the learner uses.
-        const isShadow = await loc.evaluate((el) => el.classList.contains('acc-shadow-el')).catch(() => false);
+        const isShadow = await loc.evaluate((el) => el.classList.contains('acc-shadow-el'), undefined, { timeout: Math.min(2_000, budgets.actionTimeoutMs) }).catch(() => false);
         const shadow = a.adapter === 'gate-rule' || isShadow;
         if (shadow) (a as Candidate & { force?: boolean }).force = true;
         // A pointer click at a shadow button's position can land on whatever the slide draws there (another layer, the
@@ -426,7 +426,7 @@ export class Traversal {
             await this.revealAll(
               node,
               page,
-              cur,
+              () => cur,
               candidates,
               coverage,
               snap,
@@ -451,7 +451,13 @@ export class Traversal {
       this.deps.onActions?.(node.state, candidates);
       const skipped = candidates.filter((c) => c.reason);
       // In-page interactions first; links last, so site navigation does not consume the state budget before the content is explored.
-      const runnable = candidates.filter((c) => !c.reason && (!this.deps.navigationOnly || c.kind === 'next') && (!this.deps.walkOnly || c.kind === 'next' || c.kind === 'navigate')).sort((x, y) => KIND_PRIORITY[x.kind] - KIND_PRIORITY[y.kind]);
+      // Branch buttons go before the slide's own Next: once Next moves on the loop stops (see below), and a branch left
+      // after it would never be walked.
+      const branchList = this.branches.get(node) ?? [];
+      const isBranch = (c: Candidate) => branchList.some((b) => b.locator === c.locator);
+      const runnable = candidates
+        .filter((c) => !c.reason && (!this.deps.navigationOnly || c.kind === 'next') && (!this.deps.walkOnly || c.kind === 'next' || c.kind === 'navigate'))
+        .sort((x, y) => KIND_PRIORITY[x.kind] - KIND_PRIORITY[y.kind] || Number(isBranch(y)) - Number(isBranch(x)));
       for (const s of skipped) actions.push(toAction(ctx.runId, s, 'skipped'));
       const unsafe = skipped.filter((s) => s.reason === 'unsafe_action');
       const ambiguous = skipped.filter((s) => s.reason === 'ambiguous_action');
@@ -551,7 +557,7 @@ export class Traversal {
             const s = await snap();
             return s.lessonId !== before.lessonId ? s : undefined;
           };
-          await this.revealAll(node, page, cur, fresh, coverage, snap, async () => Boolean(await moved().then((s) => s && (after = s))));
+          await this.revealAll(node, page, () => cur, fresh, coverage, snap, async () => Boolean(await moved().then((s) => s && (after = s))));
           if (after.lessonId === before.lessonId) {
             await execute(cand).catch(() => undefined);
             after = await snap();
@@ -728,6 +734,17 @@ export class Traversal {
       }
     }
 
+    // NAV-004 judges only reveal clicks on Storyline slides. A walk with none says so instead of leaving the check unrun.
+    if (!this.layerChecks.length) {
+      checks.push(
+        check('NAV-004' as RuleId, 'not_applicable', 0, [], {
+          stateId: root.state.id,
+          viewportName,
+          reasonDetail: this.deps.navigationOnly ? 'The walk did not need to click any slide controls to unlock Next, so no hotspot was checked.' : 'Only Storyline slides are checked for hotspots that open layers.',
+        }),
+      );
+    }
+
     if (this.deps.keyboardPass) {
       for (const ruleId of ['KBD-003', 'KBD-004'] as const) {
         if (!checks.some((c) => c.ruleId === ruleId)) {
@@ -853,7 +870,8 @@ export class Traversal {
   private async revealAll(
     node: Node,
     page: Page,
-    cur: Page,
+    /** The page or frame showing the course now. A restore (going back after a branch) can replace it. */
+    curOf: () => Page,
     candidates: readonly Candidate[],
     coverage: EngineResult['coverage'],
     snap: () => Promise<StateSnapshot>,
@@ -872,12 +890,13 @@ export class Traversal {
     // Hotspots often unlock one at a time, after the previous one's narration. A click that changes nothing is tried
     // again later; one that opens content is kept and not repeated (repeating would restart its narration).
     const until = Math.min(this.deps.deadline, Date.now() + REVEAL_MAX_MS);
-    const playing = () => mediaPlaying(cur);
+    const playing = () => mediaPlaying(curOf());
     while (pending.length && Date.now() < until) {
       let opened = false;
       let left = false;
       for (const c of [...pending]) {
         if (Date.now() >= until) break;
+        const cur = curOf();
         const before = strictKey(await snap());
         const layersBefore = this.deps.navigationOnly ? await cur.evaluate(shownStorylineLayers).catch(() => undefined) : undefined;
         const t0 = Date.now();
@@ -927,7 +946,7 @@ export class Traversal {
           this.layerChecks.push(
             opened
               ? check('NAV-004' as RuleId, 'passed', Date.now() - t0, [], { stateId: node.state.id, viewportName: this.viewportName, targetKey: c.locator })
-              : check('NAV-004' as RuleId, 'inconclusive', Date.now() - t0, [], { stateId: node.state.id, viewportName: this.viewportName, targetKey: c.locator, reason: 'not_applicable_to_surface', reasonDetail: `Clicking ${c.targetDescription} on "${where}" changed the slide, but no layer was seen opening, so whether it opens its layer could not be judged.` }),
+              : check('NAV-004' as RuleId, 'inconclusive', Date.now() - t0, [], { stateId: node.state.id, viewportName: this.viewportName, targetKey: c.locator, reason: 'unsupported_surface', reasonDetail: `Clicking ${c.targetDescription} on "${where}" changed the slide, but no layer was seen opening, so whether it opens its layer could not be judged.` }),
           );
         }
         // The next hotspot usually unlocks when this one's narration ends.

@@ -33,7 +33,7 @@ describe('the slide list of a Storyline course opened from a link', () => {
   it('lists every scene, slide and layer from the files behind the link', async () => {
     const page = await browser.newPage();
     await page.goto(`${origin}/course/story.html`);
-    const outline = await storylineOutlineFromLink(page, (u) => u.startsWith(`${origin}/course/`));
+    const outline = await storylineOutlineFromLink(page, (u) => u.startsWith(`${origin}/course/`), { deadline: Date.now() + 60_000 });
     await page.close();
     expect(outline).toBeDefined();
     expect(outline!.filter((e) => e.kind === 'scene')).toHaveLength(2);
@@ -44,12 +44,24 @@ describe('the slide list of a Storyline course opened from a link', () => {
     expect(outline!.filter((e) => e.menuOnly).map((e) => e.title)).toEqual(['Bonus']);
   });
 
+  it('stops fetching when the scan is cancelled', async () => {
+    const page = await browser.newPage();
+    await page.goto(`${origin}/course/story.html`);
+    fetched.length = 0;
+    const cancelled = new AbortController();
+    cancelled.abort();
+    const outline = await storylineOutlineFromLink(page, (u) => u.startsWith(`${origin}/course/`), { deadline: Date.now() + 60_000, signal: cancelled.signal });
+    await page.close();
+    expect(outline).toBeUndefined();
+    expect(fetched.filter((p) => p.includes('/html5/'))).toEqual([]);
+  });
+
   it('fetches nothing outside the scan scope', async () => {
     const page = await browser.newPage();
     await page.goto(`${origin}/course/story.html`);
     fetched.length = 0;
     // Only the player page is allowed: the data file is out of scope, so it is not fetched and there is no list.
-    const outline = await storylineOutlineFromLink(page, (u) => u === `${origin}/course/story.html`);
+    const outline = await storylineOutlineFromLink(page, (u) => u === `${origin}/course/story.html`, { deadline: Date.now() + 60_000 });
     await page.close();
     expect(outline).toBeUndefined();
     expect(fetched.filter((p) => p.includes('/html5/'))).toEqual([]);
