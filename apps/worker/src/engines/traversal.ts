@@ -764,6 +764,9 @@ export class Traversal {
       }
     }
 
+    // The waits inside a slide (for Next, narration, reveals) give up quietly when the scan's time runs out, so a walk
+    // that ended with no time left stopped at the runtime limit, whatever was or was not still queued.
+    if (!timeLeft()) budgetsReached.add('budget_runtime');
     // Anything still queued when exploration stopped was reached but not explored.
     for (const n of queue) coverage.push({ reason: [...budgetsReached][0] ?? 'budget_states', detail: `State "${n.state.title ?? n.state.url}" was reached but not explored.`, stateId: n.state.id });
 
