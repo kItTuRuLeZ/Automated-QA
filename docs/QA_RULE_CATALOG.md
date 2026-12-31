@@ -150,6 +150,7 @@ Columns: **Type** = default finding type; **Sev/Conf** = default severity / conf
 | PKG-011 | File names with spaces or special characters (needs review) | 6 | implemented |
 | PKG-012 | Words not in the English (US) dictionary, from Rise course data, HTML pages and captions (needs review) | 6 | implemented |
 | PKG-013 | Missing space after a full stop, a term written two ways, mixed quote styles (needs review) | 6 | implemented |
+| PKG-014 | Each kind of Rise block in the course: has a test, shows content only, has no test, or is unknown (needs review unless every block has a test or shows content only) | 6 | implemented |
 | SCO12-001..008 | SCORM 1.2 harness: API found and initialized; lifecycle order; Finish before leaving; values saved; API errors; lesson status reported; bookmark and resume; recorded tracking matches the expected settings (per journey) | 7 | heuristic (harness results, not LMS results) |
 | SCO04-001..008 | SCORM 2004 harness: same eight checks with the 2004 API (`API_1484_11`, Initialize/Terminate), error codes, vocabularies, and separate completion and success status | 7 | heuristic (harness results, not LMS results) |
 | FID-001..n | Storyboard text match / omission / alteration / unverified | 9 | planned |

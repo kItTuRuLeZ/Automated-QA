@@ -2,7 +2,7 @@
  * What the scan can do with each kind of Rise 360 block, in one place. A block's kind is the type, family and variant
  * its export gives it (for example `interactive / interactive / tabs`).
  *
- * - `tested`: the scan has a test of its own for this block, which can pass or fail.
+ * - `tested`: the scan has a test of its own for this block, which can pass or fail when the block is reached.
  * - `static`: the block shows content only (text, images, dividers). Seeing it on screen is all there is to check, and
  *   the accessibility, layout and spelling checks cover what it shows.
  * - `not_tested`: the block has controls the scan does not test. A reviewer checks it by hand.
@@ -42,8 +42,9 @@ const CATALOG: Array<{ type: string; family?: string; variant?: string } & Entry
   { type: 'interactive', family: 'buttons', name: 'Button', support: 'not_tested' },
   { type: 'multimedia', family: 'multimedia', variant: 'video', name: 'Video', support: 'tested', tests: ['VID-01'] },
   { type: 'multimedia', family: 'multimedia', variant: 'audio', name: 'Audio', support: 'tested', tests: ['AUD-01'] },
-  { type: 'knowledgeCheck', variant: 'multiple choice', name: 'Knowledge check: multiple choice', support: 'tested', tests: ['MCQ-01', 'MCQ-03', 'MCQ-04'] },
-  { type: 'knowledgeCheck', variant: 'multiple response', name: 'Knowledge check: multiple response', support: 'tested', tests: ['MSQ-01'] },
+  // Knowledge checks: the walk answers them only to get past them. They are judged (MCQ, MSQ) only with a reviewer's answer-key rule.
+  { type: 'knowledgeCheck', variant: 'multiple choice', name: 'Knowledge check: multiple choice (judged only with an answer-key rule)', support: 'not_tested' },
+  { type: 'knowledgeCheck', variant: 'multiple response', name: 'Knowledge check: multiple response (judged only with an answer-key rule)', support: 'not_tested' },
   // Controls the scan does not test.
   { type: 'knowledgeCheck', variant: 'fillin', name: 'Knowledge check: fill in the blank', support: 'not_tested' },
   { type: 'knowledgeCheck', variant: 'matching', name: 'Knowledge check: matching', support: 'not_tested' },

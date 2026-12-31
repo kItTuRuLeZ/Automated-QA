@@ -95,7 +95,7 @@ export async function runScan(deps: WorkerDeps, run: ScanRun): Promise<RunStatus
     const finished = deps.store.getRun(run.id);
     const reason = status === 'cancelled' ? 'The scan was cancelled before reaching this.' : (finished?.coverage?.budgetsReached.length ?? 0) > 0 ? 'The scan stopped at one of its limits before reaching this.' : `No control the scanner could operate led here, so a browser never showed it.${rec.lastVisitedTitle() ? ` The furthest screen it reached was "${rec.lastVisitedTitle()}". A Next button that stays disabled until the learner answers a question or finishes an activity stops the scanner there; add a behavior rule for that screen, or review the later screens by hand.` : ''}`;
     // A Storyline slide no other slide leads to is reached only from the course menu, which the walk does not use.
-    rec.explainUnreached((u) => (status !== 'cancelled' && u.sourceId && rec.menuOnly.has(u.sourceId) ? 'No other slide leads here; a learner reaches it only from the course menu, which the scan does not use. Check it by hand.' : reason));
+    rec.explainUnreached((u) => (status !== 'cancelled' && u.sourceId && rec.menuOnly.has(u.sourceId) ? 'No other slide leads here; a learner reaches it only from the course menu, which the scan does not use. Check it by hand.' : reason), { stoppedEarly: status === 'cancelled' || (finished?.coverage?.budgetsReached.length ?? 0) > 0 });
     rec.finalize(status === 'completed' || status === 'partial' || status === 'failed' || status === 'cancelled' ? status : 'failed', finished?.statusDetail);
   } catch (err) {
     deps.log.error({ err, runId: run.id }, 'could not finalize run progress');

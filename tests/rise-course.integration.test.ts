@@ -87,9 +87,10 @@ describe('a Rise course with a working and a broken copy of each tested block', 
     const pkg = h.store.listCheckResults(run.id).find((c) => c.ruleId === 'PKG-014');
     expect(pkg?.outcome).toBe('needs_review');
     const [finding] = h.store.listFindings(run.id).filter((f) => f.ruleId === 'PKG-014');
-    expect(finding?.title).toBe('2 of 16 blocks are not tested by the scan');
+    expect(finding?.title).toBe('3 of 16 blocks are kinds the scan has no test for');
     const said = finding!.occurrences.map((o) => o.observed).join(' ');
-    expect(said).toMatch(/Not tested by the scan, check by hand: Labeled graphic \(1\)/);
-    expect(said).toMatch(/Not known to the scan, check by hand: interactive \/ hologram \(1\)/);
+    expect(said).toMatch(/The scan has no test for these, check by hand: .*Labeled graphic \(1\)/);
+    expect(said).toMatch(/Knowledge check: multiple choice \(judged only with an answer-key rule\) \(1\)/);
+    expect(said).toMatch(/Not a kind the scan knows, check by hand: interactive \/ hologram \(1\)/);
   });
 });

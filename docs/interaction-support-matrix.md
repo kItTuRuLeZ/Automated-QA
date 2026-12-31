@@ -8,6 +8,7 @@ What the scanner really tests, and on what evidence. "Real course" means a scan 
 | Accordions and disclosure controls | ACC-01 | The item opens and shows readable content | Real course (navigation menu, 1 passed); fixtures. No Rise accordion block in that course | No linked region: Needs manual review |
 | Accordion open policy | ACC-02 | Reports single-open or multi-open | Fixtures | Always Needs manual review until a policy is declared |
 | Rise flip cards | FLP-01 | The card flips, the back has content, and it turns back | Real course (10 passed); fixtures with a dead button, an empty back and a card that cannot turn back | No back side in the page: Not supported |
+| Rise image zoom | IMG-01 | The image opens larger, its picture loads, and it closes again | Rise test course (a working and a broken zoom) | Zoom button that cannot be activated: Blocked |
 | Carousels (ARIA) | TIM-01 | Next moves through every slide; Previous comes back | **Fixtures only.** Rise process and gallery blocks use other markup and are not covered | Next disabled at the start: Inconclusive. No Previous: Needs manual review |
 | Video | VID-01 | Play through a learner's control, time moves, pause stops it. Seeking is not tested | Real course (1 passed); fixture for an undecodable format | Format the scan browser cannot decode, or no play control: Not supported. Time not moving: Inconclusive |
 | Audio | AUD-01 | Same as video | **Fixtures only** (working, disconnected play button, missing file) | Same as video |

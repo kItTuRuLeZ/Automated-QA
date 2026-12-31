@@ -26,6 +26,9 @@ const EXPECTED_IDS = [
   ...['01', '02'].map((n) => `ERR-${n}`),
 ];
 
+// Added to the matrix by this tool: the static package checks, and the Rise image zoom test (Phase 03, December 2026).
+const ADDED_IDS = ['STAT-01', 'STAT-02', 'STAT-03', 'STAT-04', 'STAT-05', 'STAT-06', 'IMG-01'];
+
 let qa: QaStore;
 beforeEach(() => {
   const dir = mkdtempSync(path.join(tmpdir(), 'cqa-lib-'));
@@ -35,7 +38,7 @@ beforeEach(() => {
 describe('starter library', () => {
   it('has a full definition for every row of the baseline matrix, and nothing extra', () => {
     const ids = starterDefinitions().map((d) => d.id);
-    expect(ids.sort()).toEqual([...EXPECTED_IDS, 'STAT-01', 'STAT-02', 'STAT-03', 'STAT-04', 'STAT-05', 'STAT-06'].sort());
+    expect(ids.sort()).toEqual([...EXPECTED_IDS, ...ADDED_IDS].sort());
     expect(new Set(ids).size).toBe(ids.length);
   });
 
@@ -64,7 +67,7 @@ describe('starter library', () => {
   });
 
   it('seeds once, never overwrites a case a person edited, and keeps history', () => {
-    expect(seedStarterLibrary(qa)).toEqual({ added: EXPECTED_IDS.length + 6, total: EXPECTED_IDS.length + 6 });
+    expect(seedStarterLibrary(qa)).toEqual({ added: EXPECTED_IDS.length + ADDED_IDS.length, total: EXPECTED_IDS.length + ADDED_IDS.length });
     expect(seedStarterLibrary(qa).added).toBe(0);
     const d = qa.getDefinition('ACC-01')!;
     const edited = qa.saveDefinition({ ...d, title: 'Team wording for accordions', reviewState: 'reviewed' }, 'Sam', 'Aligned with team case TC-12');

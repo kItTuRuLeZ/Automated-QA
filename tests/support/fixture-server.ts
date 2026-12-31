@@ -142,7 +142,8 @@ export async function startFixtureServer(ports: { port?: number; otherPort?: num
           `<!doctype html><html lang="en"><title>Iframe Fixture</title><h1>Embedded frames</h1>` +
             `<iframe id="external" title="External widget" src="${otherOrigin}/landing"></iframe>` +
             `<iframe id="blocked" title="Blocked widget" src="http://169.254.169.254/widget"></iframe>` +
-            `<iframe id="local" title="Local frame" src="/healthy/"></iframe></html>`,
+            `<iframe id="local" title="Local frame" src="/healthy/"></iframe>` +
+            `<iframe id="local2" title="Second local frame" src="/no-title/" style="width:120px;height:60px"></iframe></html>`,
         );
     }
     if (url.pathname === '/http-404') return void res.writeHead(404, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Not found</title><h1>404</h1>');

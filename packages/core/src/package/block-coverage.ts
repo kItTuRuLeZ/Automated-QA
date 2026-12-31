@@ -25,15 +25,15 @@ export function checkBlockCoverage(tool: AuthoringToolInfo | undefined): Package
   const untested = list('not_tested');
   const unknown = list('unknown');
   const parts = [
-    tested.length ? `Tested by the scan: ${say(tested, true)}.` : '',
+    tested.length ? `The scan has a test for: ${say(tested, true)}.` : '',
     plain.length ? `Content only, covered by the accessibility, layout and spelling checks: ${say(plain)}.` : '',
-    untested.length ? `Not tested by the scan, check by hand: ${say(untested)}.` : '',
-    unknown.length ? `Not known to the scan, check by hand: ${say(unknown)}.` : '',
+    untested.length ? `The scan has no test for these, check by hand: ${say(untested)}.` : '',
+    unknown.length ? `Not a kind the scan knows, check by hand: ${say(unknown)}.` : '',
   ].filter(Boolean);
   const gaps = untested.reduce((n, g) => n + g.count, 0) + unknown.reduce((n, g) => n + g.count, 0);
   return [
     gaps
-      ? { ruleId: 'PKG-014', outcome: 'needs_review', title: `${gaps} of ${blocks.length} blocks ${gaps === 1 ? "is" : "are"} not tested by the scan`, detail: parts.join(' ') }
-      : { ruleId: 'PKG-014', outcome: 'passed', detail: `Every block is tested by the scan or shows content only. ${parts.join(' ')}` },
+      ? { ruleId: 'PKG-014', outcome: 'needs_review', title: `${gaps} of ${blocks.length} blocks ${gaps === 1 ? 'is a kind' : 'are kinds'} the scan has no test for`, detail: parts.join(' ') }
+      : { ruleId: 'PKG-014', outcome: 'passed', detail: `Every block is a kind the scan has a test for, or shows content only. Whether each test ran is in the scan's results. ${parts.join(' ')}` },
   ];
 }

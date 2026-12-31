@@ -99,7 +99,9 @@ describe('bounded traversal against fixtures', () => {
     expect(titles.some((t) => t.includes('169.254.169.254'))).toBe(true);
     // The local frame holds the most content, so it is the course the scan explores: it is not reported as not inspected.
     expect(titles.some((t) => t.includes('/healthy/'))).toBe(false);
-    expect(states[0]?.surfaces.filter((s) => s.kind !== 'document').length).toBe(2);
+    // Another in-scope frame, not the course, is still reported as not explored.
+    expect(titles.some((t) => t.includes('/no-title/') && t.includes('not_implemented'))).toBe(true);
+    expect(states[0]?.surfaces.filter((s) => s.kind !== 'document').length).toBe(3);
     // Our own policy blocks are not reported as course console errors.
     expect(ruleFindings(findings, 'RUN-003')).toEqual([]);
   });

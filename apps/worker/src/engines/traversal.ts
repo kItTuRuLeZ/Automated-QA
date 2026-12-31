@@ -1132,19 +1132,16 @@ export class Traversal {
 
   private async inspectSurfaces(page: Page, ctx: ProviderContext, cur: Page): Promise<{ frames: SurfaceInfo[]; canvases: Array<{ locator: string; width: number; height: number }> }> {
     const frames: SurfaceInfo[] = [];
-    // The frame showing the course, and the wrapper frames around it, are what the scan explores: they are not "not inspected".
+    // The frame showing the course is what the scan explores, so it is not "not inspected". The wrapper frames around it
+    // (an LMS or SCORM driver page) hold the course frame; their own controls are not explored, as for the main page.
     const shown = new Set<Frame>();
     const curFrame: Frame | null = 'mainFrame' in cur ? null : (cur as unknown as Frame);
     for (let f = curFrame; f; f = f.parentFrame()) shown.add(f);
     for (const f of page.frames()) {
       if (f === page.mainFrame() || shown.has(f)) continue;
-      // A frame with no size (an LMS wrapper's hidden helper) shows the learner nothing.
-      const box = await f
-        .frameElement()
-        .then((el) => el.boundingBox())
-        .catch(() => null);
-      if (!box || box.width < 2 || box.height < 2) continue;
       const raw = f.url();
+      // A SCORM driver's own helper pages (blank.html, AICCComm.html) show the learner nothing.
+      if (/\/(blank|AICCComm)\.html?(\?|$)/i.test(raw)) continue;
       if (raw === 'about:blank' || raw === '') continue;
       if (raw === 'about:srcdoc') {
         frames.push({ kind: 'frame_same_origin', frameUrl: 'about:srcdoc' as SurfaceInfo['frameUrl'] & string, reason: 'not_implemented' });

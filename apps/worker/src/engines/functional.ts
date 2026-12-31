@@ -603,7 +603,6 @@ async function waitUntil(check: () => Promise<boolean>, ms = 2_000): Promise<boo
   }
 }
 
-/** Rise flashcards: the card gets `flashcard--flipped`, and the back side stops being inert. */
 /**
  * Rise image zoom: the zoom button opens the picture larger in a dialog; the picture must load, and the dialog's own
  * button must close it. The buttons are activated directly: the picture itself covers the zoom button for the pointer.
@@ -618,7 +617,8 @@ async function testImageZoom(page: Page, i: InteractionInstance, t: Tracer): Pro
       return d ? { open: true, loaded: Boolean(img && img.complete && img.naturalWidth > 0), src: img?.getAttribute('src') ?? '', canClose: Boolean(d.querySelector('[data-rmiz-btn-unzoom]')) } : { open: false, loaded: false, src: '', canClose: false };
     });
   if ((await zoomed()).open) return { status: 'blocked', reason: 'A zoomed image was already open, so this one could not be tested on its own.' };
-  await loc.evaluate((el) => (el as HTMLElement).click(), undefined, { timeout: STEP_TIMEOUT_MS }).catch(() => undefined);
+  const clicked = await loc.evaluate((el) => (el as HTMLElement).click(), undefined, { timeout: STEP_TIMEOUT_MS }).then(() => true, () => false);
+  if (!clicked) return { status: 'blocked', reason: `The zoom button of "${i.label}" could not be activated.`, actual: 'No result.' };
   t.add('action', `Zoom ${i.label}.`);
   const opened = await waitUntil(async () => (await zoomed()).open);
   // The picture can take a moment to load once the dialog shows it.
@@ -639,6 +639,7 @@ async function testImageZoom(page: Page, i: InteractionInstance, t: Tracer): Pro
   return { status: 'passed', actual: `The image opened larger with its picture loaded, and closed again.` };
 }
 
+/** Rise flashcards: the card gets `flashcard--flipped`, and the back side stops being inert. */
 async function testFlipCard(page: Page, i: InteractionInstance, t: Tracer): Promise<Outcome> {
   const loc = page.locator(i.locator ?? '').first();
   if (!i.locator || (await loc.count()) === 0) return { status: 'blocked', reason: `The card "${i.label}" could not be found again on the screen.` };

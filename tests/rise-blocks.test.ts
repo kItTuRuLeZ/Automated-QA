@@ -11,7 +11,8 @@ describe('what the scan can do with each Rise block', () => {
     // The kinds in the CoBank export (Leadership Expectations), as its course data gives them.
     expect(riseBlockSupport({ type: 'interactive', family: 'interactive', variant: 'tabs' })?.support).toBe('tested');
     expect(riseBlockSupport({ type: 'interactive', family: 'flashcard', variant: 'flashcard' })?.support).toBe('tested');
-    expect(riseBlockSupport({ type: 'knowledgeCheck', family: 'knowledgeCheck', variant: 'multiple choice' })?.support).toBe('tested');
+    // Answered by the walk only to get past it; judged only with a reviewer's answer-key rule.
+    expect(riseBlockSupport({ type: 'knowledgeCheck', family: 'knowledgeCheck', variant: 'multiple choice' })?.support).toBe('not_tested');
     expect(riseBlockSupport({ type: 'divider', family: 'continue', variant: 'continue' })?.support).toBe('tested');
     expect(riseBlockSupport({ type: 'divider', family: 'divider', variant: 'spacing divider' })?.support).toBe('static');
     expect(riseBlockSupport({ type: 'custom', family: 'mondrian', variant: 'mondrian' })?.support).toBe('static');
@@ -34,9 +35,9 @@ describe('what the scan can do with each Rise block', () => {
     const [r] = checkBlockCoverage(
       rise([block('a', 'interactive', 'interactive', 'tabs'), block('b', 'interactive', 'interactive', 'labeled graphic'), block('c', 'interactive', 'interactive', 'labeled graphic'), block('d', 'interactive', 'interactive', 'hologram')]),
     );
-    expect(r).toMatchObject({ ruleId: 'PKG-014', outcome: 'needs_review', title: '3 of 4 blocks are not tested by the scan' });
-    expect(r!.detail).toContain('Not tested by the scan, check by hand: Labeled graphic (2).');
-    expect(r!.detail).toContain('Not known to the scan, check by hand: interactive / hologram (1).');
+    expect(r).toMatchObject({ ruleId: 'PKG-014', outcome: 'needs_review', title: '3 of 4 blocks are kinds the scan has no test for' });
+    expect(r!.detail).toContain('The scan has no test for these, check by hand: Labeled graphic (2).');
+    expect(r!.detail).toContain('Not a kind the scan knows, check by hand: interactive / hologram (1).');
   });
 
   it('does not apply to a course without Rise blocks', () => {

@@ -136,7 +136,7 @@ export class RunRecorder {
   }
 
   /** Unreached units get a reason where one is known. */
-  explainUnreached(reason: (unit: { title: string; sourceId?: string }) => string): void {
+  explainUnreached(reason: (unit: { title: string; sourceId?: string }) => string, opts: { stoppedEarly?: boolean } = {}): void {
     const all = this.qa.listUnits(this.runId);
     for (const u of all) if (!u.visitedAt && (isPrimaryUnit(u, all) || isCountingUnit(u, all))) this.qa.setNotReached(this.runId, u.id, reason(u));
     // A Rise block in a lesson that was reached (the lesson, or another of its blocks, was seen), which still never appeared on screen.
@@ -146,7 +146,10 @@ export class RunRecorder {
       this.qa.setNotReached(
         this.runId,
         u.id,
-        'Its lesson was reached, but this block never appeared on screen. Rise hides the blocks after a knowledge check that requires a correct answer, or after a Continue button, until they are passed. Check it by hand.',
+        // A run that was cancelled or hit a limit may simply not have got that far down the lesson.
+        opts.stoppedEarly
+          ? reason(u)
+          : 'Its lesson was reached, but this block never appeared on screen. Rise hides the blocks after a knowledge check that requires a correct answer, or after a Continue button, until they are passed. Check it by hand.',
       );
     }
   }
