@@ -173,6 +173,7 @@ export class RunRecorder {
 /** Which kind of interaction a discovered action is, and what automation can really do with it. */
 export function mapCandidate(c: Pick<CandidateAction, 'kind' | 'reason' | 'targetDescription'>): { type: InteractionType; capabilities: string[] } | undefined {
   if (c.targetDescription.startsWith('flip card ')) return { type: 'flip_card', capabilities: ['activate', 'observe_flip'] };
+  if (c.targetDescription.startsWith('zoom image ')) return { type: 'image_zoom', capabilities: ['activate', 'observe_dialog'] };
   if (c.targetDescription.startsWith('carousel ')) return { type: 'carousel', capabilities: ['activate', 'observe_slide'] };
   if (c.reason === 'not_applicable_to_surface' && c.targetDescription.startsWith('audio ')) return { type: 'audio', capabilities: ['activate', 'observe_playback'] };
   if (c.reason === 'not_applicable_to_surface' && c.targetDescription.startsWith('video ')) return { type: 'video', capabilities: ['activate', 'observe_playback'] };

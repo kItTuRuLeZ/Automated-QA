@@ -24,6 +24,7 @@ export const ENGINE_CAPABILITIES = [
   'accordion_policy', // observed single-open or multi-open behaviour (needs a declared policy to judge)
   'tabs', // every tab selects its panel
   'flip_card', // a card flips to readable content and turns back (Rise flashcards)
+  'image_zoom', // a zoomable image opens larger, its picture loads, and it closes again (Rise image blocks)
   'carousel', // Next moves through the slides and Previous comes back (ARIA carousels)
   'media_playback', // play and pause, with time observed moving (audio and video)
   'dialog_open', // dialogs and layers open
@@ -101,6 +102,7 @@ const ROWS: Row[] = [
   { id: 'DND-05', area: 'Reset/submit', category: 'Drag and drop', type: 'dnd', title: 'Reset and submit give the right result', action: 'Reset and submit known arrangements', expected: 'State, feedback, and completion are correct', automation: 'manual' },
   { id: 'TXT-01', area: 'Text/numeric input', category: 'Text input', type: 'text_input', title: 'Input validation for valid, invalid, blank and boundary values', action: 'Submit valid, invalid, blank, and boundary values', expected: 'Configured validation is correct', automation: 'manual', note: 'Typing into fields and submitting is treated as unsafe during read-only exploration.' },
   { id: 'SLD-01', area: 'Slider/dial', category: 'Sliders', type: 'slider', title: 'Minimum, maximum and thresholds update dependent content', action: 'Exercise minimum, maximum, and configured thresholds', expected: 'Dependent content updates correctly', automation: 'manual' },
+  { id: 'IMG-01', area: 'Image zoom', category: 'Images', type: 'image_zoom', title: 'Every zoomable image opens larger and closes', action: 'Zoom each image and close it', expected: 'The image opens larger with its picture loaded, and closes again', automation: 'automated', capability: 'image_zoom' },
   { id: 'FLP-01', area: 'Flip cards', category: 'Flip cards', type: 'flip_card', title: 'Every card flips and returns', action: 'Flip each card and return', expected: 'Expected content and completion state are correct', automation: 'automated', capability: 'flip_card' },
   { id: 'TIM-01', area: 'Timeline/carousel', category: 'Timelines and carousels', type: 'timeline', title: 'Every item is reachable; end conditions hold', action: 'Visit each item', expected: 'Forward/back controls and end conditions follow configuration', automation: 'partially_automated', capability: 'carousel' },
   { id: 'AUD-01', area: 'Audio', category: 'Audio', type: 'audio', title: 'Audio starts, pauses and resumes', action: 'Start/pause/resume', expected: 'Observed media state changes correctly', automation: 'partially_automated', capability: 'media_playback', note: 'Autoplay and audio output cannot be observed reliably in a headless browser.' },

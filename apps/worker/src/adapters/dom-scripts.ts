@@ -15,7 +15,7 @@ export interface StateSnapshot {
   textHash: string;
 }
 
-export type ControlCategory = 'tab' | 'accordion' | 'details' | 'dialog_open' | 'dialog_close' | 'next' | 'back' | 'link' | 'unsafe' | 'ambiguous' | 'out_of_scope_link' | 'flip_card' | 'carousel' | 'media';
+export type ControlCategory = 'tab' | 'accordion' | 'details' | 'dialog_open' | 'dialog_close' | 'next' | 'back' | 'link' | 'unsafe' | 'ambiguous' | 'out_of_scope_link' | 'flip_card' | 'image_zoom' | 'carousel' | 'media';
 
 export interface RawControl {
   category: ControlCategory;
@@ -190,6 +190,19 @@ export function discoverControls(args: { allowedOrigins: string[]; allowedPathPr
     }
     // A skip link ("Skip to lesson") only moves keyboard focus past the player's menu; the accessibility checks cover it.
     if (/^skip to (the )?(main )?(content|lesson|main)\b/i.test(name.trim())) {
+      seen.add(el);
+      continue;
+    }
+    // Rise image zoom (react-medium-image-zoom): opens the picture larger in a dialog. Tested by its own recipe.
+    if (el.matches('[data-rmiz-btn-zoom]')) {
+      // The block id stays the same each time a lesson loads; a position in the page does not.
+      const block = el.closest('[data-block-id]');
+      const zooms = block ? [...block.querySelectorAll('[data-rmiz-btn-zoom]')] : [];
+      push(el, { category: 'image_zoom', name, ...(block ? { locator: `[data-block-id="${block.getAttribute('data-block-id')}"] [data-rmiz-btn-zoom] >> nth=${zooms.indexOf(el)}` } : {}) });
+      continue;
+    }
+    // The zoomed picture's own close button belongs to that recipe too.
+    if (el.matches('[data-rmiz-btn-unzoom]')) {
       seen.add(el);
       continue;
     }

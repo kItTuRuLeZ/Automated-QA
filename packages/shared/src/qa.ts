@@ -132,6 +132,7 @@ export const INTERACTION_TYPES = [
   'hotspot',
   'click_reveal',
   'flip_card',
+  'image_zoom',
   'timeline',
   'carousel',
   'mcq',

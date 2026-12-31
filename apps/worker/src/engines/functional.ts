@@ -233,6 +233,7 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
     for (const i of inter) {
       if (i.type === 'tab') plan('TAB-01', i);
       if (i.type === 'flip_card') plan('FLP-01', i);
+      if (i.type === 'image_zoom') plan('IMG-01', i);
       if (i.type === 'carousel') plan('TIM-01', i);
       if (i.type === 'audio') plan('AUD-01', i);
       if (i.type === 'video') plan('VID-01', i);
@@ -546,6 +547,8 @@ async function dispatch(page: Page, p: Planned, input: FunctionalInput, navTimeo
       return testNextPrevious(page, p.instance!, t, navTimeout);
     case 'flip_card':
       return testFlipCard(page, p.instance!, t);
+    case 'image_zoom':
+      return testImageZoom(page, p.instance!, t);
     case 'carousel':
       return testCarousel(page, p.instance!, t);
     case 'media_playback':
@@ -601,6 +604,41 @@ async function waitUntil(check: () => Promise<boolean>, ms = 2_000): Promise<boo
 }
 
 /** Rise flashcards: the card gets `flashcard--flipped`, and the back side stops being inert. */
+/**
+ * Rise image zoom: the zoom button opens the picture larger in a dialog; the picture must load, and the dialog's own
+ * button must close it. The buttons are activated directly: the picture itself covers the zoom button for the pointer.
+ */
+async function testImageZoom(page: Page, i: InteractionInstance, t: Tracer): Promise<Outcome> {
+  const loc = page.locator(i.locator ?? '').first();
+  if (!i.locator || (await loc.count()) === 0) return { status: 'blocked', reason: `The image "${i.label}" could not be found again on the screen.` };
+  const zoomed = () =>
+    page.evaluate(() => {
+      const d = [...document.querySelectorAll('dialog[data-rmiz-modal][open]')].pop() as HTMLDialogElement | undefined;
+      const img = d?.querySelector('img[data-rmiz-modal-img]') as HTMLImageElement | null | undefined;
+      return d ? { open: true, loaded: Boolean(img && img.complete && img.naturalWidth > 0), src: img?.getAttribute('src') ?? '', canClose: Boolean(d.querySelector('[data-rmiz-btn-unzoom]')) } : { open: false, loaded: false, src: '', canClose: false };
+    });
+  if ((await zoomed()).open) return { status: 'blocked', reason: 'A zoomed image was already open, so this one could not be tested on its own.' };
+  await loc.evaluate((el) => (el as HTMLElement).click(), undefined, { timeout: STEP_TIMEOUT_MS }).catch(() => undefined);
+  t.add('action', `Zoom ${i.label}.`);
+  const opened = await waitUntil(async () => (await zoomed()).open);
+  // The picture can take a moment to load once the dialog shows it.
+  await waitUntil(async () => (await zoomed()).loaded);
+  const after = await zoomed();
+  t.add('observed', 'Zoomed view', after);
+  if (!opened) return { status: 'failed', reason: 'Zooming the image did nothing.', actual: `After activating "${i.label}", no larger view of the image opened.` };
+  if (!after.loaded) {
+    await page.locator('dialog[data-rmiz-modal][open] [data-rmiz-btn-unzoom]').first().evaluate((el) => (el as HTMLElement).click()).catch(() => undefined);
+    return { status: 'failed', reason: 'The zoomed image did not load.', actual: `The larger view of "${i.label}" opened, but its picture (${truncate(after.src, 120) || 'no address'}) did not load.` };
+  }
+  if (!after.canClose) return { status: 'failed', reason: 'The zoomed image has no control to close it.', actual: `The larger view of "${i.label}" opened with no close button.` };
+  await page.locator('dialog[data-rmiz-modal][open] [data-rmiz-btn-unzoom]').first().evaluate((el) => (el as HTMLElement).click(), undefined, { timeout: STEP_TIMEOUT_MS }).catch(() => undefined);
+  t.add('action', `Close the zoomed view of ${i.label}.`);
+  const closed = await waitUntil(async () => !(await zoomed()).open);
+  t.add('asserted', `Opened: true. Picture loaded: true. Closed again: ${closed}.`);
+  if (!closed) return { status: 'failed', reason: 'The zoomed image could not be closed.', actual: `After activating its close button, the larger view of "${i.label}" stayed open.` };
+  return { status: 'passed', actual: `The image opened larger with its picture loaded, and closed again.` };
+}
+
 async function testFlipCard(page: Page, i: InteractionInstance, t: Tracer): Promise<Outcome> {
   const loc = page.locator(i.locator ?? '').first();
   if (!i.locator || (await loc.count()) === 0) return { status: 'blocked', reason: `The card "${i.label}" could not be found again on the screen.` };
