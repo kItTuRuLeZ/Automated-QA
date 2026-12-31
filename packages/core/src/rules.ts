@@ -806,6 +806,18 @@ export const PACKAGE_RULES: readonly RuleDefinition[] = [
     evidenceCollected: ["Missing spaces after full stops", "Terms written more than one way", "Mixed straight and curly quotes"],
     limitations: ["Line breaks between paragraphs are not counted as missing spaces."],
   }),
+  rule({
+    id: 'PKG-014',
+    name: 'Every block can be tested',
+    category: 'package',
+    defaultFindingType: 'manual_review',
+    defaultSeverity: 'informational',
+    defaultConfidence: 'high',
+    phase: 6,
+    applicability: 'Rise course data',
+    evidenceCollected: ['Each kind of block in the course, how many, and whether the scan tests it'],
+    limitations: ['A block the scan tests can still have problems its test does not look for.', 'Block kinds are read from the course data, not from the page.'],
+  }),
 ];
 
 /** SCORM runtime harness checks (Phase 7). Separate rule sets for 1.2 and 2004; these are harness results, not LMS results. */

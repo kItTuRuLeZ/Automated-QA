@@ -186,6 +186,7 @@ const REMEDIATION: Record<string, string> = {
   'PKG-011': 'Rename the files using letters, digits, hyphens and underscores only, then re-publish.',
   'PKG-012': 'Correct the word in the authoring tool, or mark it "Not a real issue" if it is spelled as intended.',
   'PKG-013': 'Make the wording consistent in the authoring tool, then re-publish.',
+  'PKG-014': 'Check the listed blocks by hand: open each one and use its controls the way a learner would.',
 };
 
 /** Settings from the baseline scan, used where the request leaves them out, so a revised ZIP is scanned the same way. */

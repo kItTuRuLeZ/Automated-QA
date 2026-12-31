@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Page } from 'playwright';
+import type { Frame, Page } from 'playwright';
 import type {
   ActionId,
   ActionOutcome,
@@ -1126,8 +1126,18 @@ export class Traversal {
 
   private async inspectSurfaces(page: Page, ctx: ProviderContext, cur: Page): Promise<{ frames: SurfaceInfo[]; canvases: Array<{ locator: string; width: number; height: number }> }> {
     const frames: SurfaceInfo[] = [];
+    // The frame showing the course, and the wrapper frames around it, are what the scan explores: they are not "not inspected".
+    const shown = new Set<Frame>();
+    const curFrame: Frame | null = 'mainFrame' in cur ? null : (cur as unknown as Frame);
+    for (let f = curFrame; f; f = f.parentFrame()) shown.add(f);
     for (const f of page.frames()) {
-      if (f === page.mainFrame()) continue;
+      if (f === page.mainFrame() || shown.has(f)) continue;
+      // A frame with no size (an LMS wrapper's hidden helper) shows the learner nothing.
+      const box = await f
+        .frameElement()
+        .then((el) => el.boundingBox())
+        .catch(() => null);
+      if (!box || box.width < 2 || box.height < 2) continue;
       const raw = f.url();
       if (raw === 'about:blank' || raw === '') continue;
       if (raw === 'about:srcdoc') {

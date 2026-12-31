@@ -4,6 +4,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { type AuthoringToolInfo, detectAuthoringTool } from './authoring.js';
 import { checkMediaAndNames } from './media.js';
 import { checkPackageText } from './text.js';
+import { checkBlockCoverage } from './block-coverage.js';
 
 /**
  * Static inspection of an extracted package. Nothing here runs course code.
@@ -40,7 +41,7 @@ export interface ManifestResource {
 }
 
 export interface PackageIssue {
-  ruleId: 'PKG-001' | 'PKG-002' | 'PKG-003' | 'PKG-004' | 'PKG-005' | 'PKG-006' | 'PKG-007' | 'PKG-008' | 'PKG-009' | 'PKG-010' | 'PKG-011' | 'PKG-012' | 'PKG-013';
+  ruleId: 'PKG-001' | 'PKG-002' | 'PKG-003' | 'PKG-004' | 'PKG-005' | 'PKG-006' | 'PKG-007' | 'PKG-008' | 'PKG-009' | 'PKG-010' | 'PKG-011' | 'PKG-012' | 'PKG-013' | 'PKG-014';
   outcome: 'passed' | 'failed' | 'needs_review' | 'not_applicable' | 'not_tested';
   /** Why a check was not tested (defaults to the state being unreachable). */
   reason?: 'engine_error' | 'not_implemented' | 'state_unreachable';
@@ -236,6 +237,7 @@ export function inspectPackage(root: string): PackageInspection {
   };
   advisory(['PKG-008', 'PKG-009', 'PKG-010', 'PKG-011'], () => checkMediaAndNames(root, files, courseData));
   advisory(['PKG-012', 'PKG-013'], () => checkPackageText(root, files, result.authoringTool));
+  advisory(['PKG-014'], () => checkBlockCoverage(result.authoringTool));
   if (result.authoringTool) {
     delete result.authoringTool.contentText;
     delete result.authoringTool.courseData;

@@ -183,6 +183,16 @@ export function discoverControls(args: { allowedOrigins: string[]; allowedPathPr
       push(el, { category: 'unsafe', name, detail: 'Button submits a form' });
       continue;
     }
+    // "Exit module" / "Exit course" closes the course window or ends the LMS session: clicking it would end the scan.
+    if (/^exit( (module|course|lesson|training))?$/i.test(name.trim())) {
+      push(el, { category: 'unsafe', name, detail: 'Leaves the course' });
+      continue;
+    }
+    // A skip link ("Skip to lesson") only moves keyboard focus past the player's menu; the accessibility checks cover it.
+    if (/^skip to (the )?(main )?(content|lesson|main)\b/i.test(name.trim())) {
+      seen.add(el);
+      continue;
+    }
     // Rise flashcards: tested by their own recipe, because a flip changes neither aria-expanded nor a linked panel.
     if (el.matches('.flashcard-side-flip__btn')) {
       push(el, { category: 'flip_card', name });

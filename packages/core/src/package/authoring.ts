@@ -55,6 +55,8 @@ export interface OutlineEntry {
   detail?: string;
   /** Storyline: no other slide links to this one (by the export's slide map), so a learner reaches it only from the menu. */
   menuOnly?: boolean;
+  /** Rise block: its type, family and variant as the export gives them. */
+  blockKind?: { type?: string; family?: string; variant?: string };
 }
 
 const stripTags = (s: string): string => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
@@ -146,7 +148,7 @@ function riseOutline(lessons: RiseLesson[] | undefined): OutlineEntry[] {
     (l.items ?? []).forEach((b, bi) => {
       if (!b.id) return;
       const label = [b.family, b.variant].filter((x) => x && x !== b.family).join(' ') || b.family || b.type || 'block';
-      out.push({ kind: 'block', id: b.id, title: b.title?.trim() || `Block ${bi + 1}: ${label}`, titleIsFallback: !b.title?.trim(), parentId: l.id, detail: b.type });
+      out.push({ kind: 'block', id: b.id, title: b.title?.trim() || `Block ${bi + 1}: ${label}`, titleIsFallback: !b.title?.trim(), parentId: l.id, detail: b.type, blockKind: { type: b.type, family: b.family, variant: b.variant } });
     });
   });
   return out;
