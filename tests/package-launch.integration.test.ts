@@ -46,7 +46,10 @@ async function scanPackage(files: Record<string, string>, settings: object = { e
   expect(up.statusCode).toBe(201);
   const res = await app.inject({ method: 'POST', url: `/api/packages/${up.json().id}/scans`, headers: { ...hdr, 'content-type': 'application/json' }, payload: { acknowledgeLocalExecution: true, ...settings } });
   expect(res.statusCode).toBe(201);
-  return h.waitForTerminal((res.json() as { runs: ScanRun[] }).runs[0]!.id, 120_000);
+  const run = await h.waitForTerminal((res.json() as { runs: ScanRun[] }).runs[0]!.id, 120_000);
+  // The run's last bookkeeping (reasons for what was not reached) happens just after it reaches its final status.
+  await h.worker?.idle();
+  return run;
 }
 const outcome = (run: ScanRun, ruleId: string) => h.store.listCheckResults(run.id).find((c) => c.ruleId === ruleId);
 
@@ -104,6 +107,9 @@ describe('launching packages', () => {
       ['blkLow', true],
       ['blkHidden', false],
     ]);
+    // A block that never appeared in a lesson that was reached says so, instead of having no reason.
+    const hidden = h.store.db.prepare("SELECT not_reached_reason FROM inventory_units WHERE run_id = ? AND source_id = 'blkHidden'").get(run.id) as { not_reached_reason: string | null };
+    expect(hidden.not_reached_reason).toMatch(/^Its lesson was reached, but this block never appeared on screen/);
   });
 
   it('walks a Rise-style lesson through its Continue buttons, leaves in-page controls to their recipes, and raises no false alarms', async () => {

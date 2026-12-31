@@ -386,6 +386,7 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
             excludeResourceTypes,
             onStateReady,
             onLayersShown: (lessonId, positions) => rec.layersShown(lessonId, positions),
+            onBlocksSeen: (blockIds, stateId) => rec.blocksSeen(blockIds, stateId),
             gates: new QaStore(store.db).listRules(run.projectId).filter((r) => r.continueAfter && r.reviewState !== 'retired').map((r) => ({ title: r.title, unitMatch: r.unitMatch, items: r.requiredItems, ordered: r.orderPolicy === 'sequence' })),
             autoAnswer: Boolean(run.config.autoAnswer),
             navigationOnly: Boolean(run.config.engines.functional) && out.platform === 'storyline',

@@ -154,6 +154,8 @@ export class Traversal {
       onStateReady?: (state: CourseState, reproductionSteps: string[], pathKey: string, via: 'natural' | 'assisted') => Promise<void>;
       /** Storyline: the layers (positions among the slide's non-base layers) seen showing on a slide. */
       onLayersShown?: (lessonId: string, positions: number[]) => void;
+      /** Rise: blocks seen on screen after the walk answered the lesson's knowledge checks (those that "require a correct answer" hide what follows). */
+      onBlocksSeen?: (blockIds: string[], stateId: string) => void;
       /** Called with every control found on a state (including the ones that will not be clicked), so interactions can be inventoried. */
       onActions?: (state: CourseState, candidates: readonly CandidateAction[]) => void;
       /** Keyboard activation of recognized controls (Phase 3); optional. */
@@ -384,7 +386,11 @@ export class Traversal {
         await cur.waitForSelector('[data-block-id]', { timeout: 5_000 }).catch(() => undefined);
         await blocksScrolledIntoView(cur).catch(() => undefined);
         await controlsSettled(cur);
-        if (this.deps.autoAnswer) await this.answerRiseChecks(node, page, cur, settle, snap, execute, coverage, describePath);
+        if (this.deps.autoAnswer) {
+          await this.answerRiseChecks(node, page, cur, settle, snap, execute, coverage, describePath);
+          const after = await blocksScrolledIntoView(cur).catch(() => undefined);
+          if (after?.length) this.deps.onBlocksSeen?.(after, node.state.id);
+        }
       }
 
       // ---- discover actions ----
