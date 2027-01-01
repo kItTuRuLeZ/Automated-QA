@@ -99,11 +99,24 @@ describe('leaving and coming back (revisit)', () => {
 describe('once or every time (frequency)', () => {
   const msg = { expectedEvent: 'message_shown' as const, eventTarget: 'All topics reviewed' };
   it('a message that should appear once passes, and fails when it appears again', async () => {
-    const good = await scan('logic-engine', msg);
+    const good = await scan('logic-engine', msg, '?transient');
     expect(good.one('LOG-07').status, good.one('LOG-07').reason).toBe('passed');
-    const bad = await scan('logic-engine', msg, '?twice');
+    const bad = await scan('logic-engine', msg, '?transient&twice');
     expect(bad.one('LOG-07').status).toBe('failed');
     expect(bad.one('LOG-07').reason).toMatch(/happened again/);
+  });
+
+  it('a message that never goes away cannot show a repeat, so a person checks it', async () => {
+    const { one } = await scan('logic-engine', msg);
+    expect(one('LOG-07').status).toBe('manual_review_required');
+    expect(one('LOG-07').reason).toMatch(/still showing from the first time/);
+  });
+
+  it('a message that should appear every time passes when it does, and fails when it does not', async () => {
+    const good = await scan('logic-engine', { ...msg, repeatPolicy: 'repeatable' }, '?transient&twice');
+    expect(good.one('LOG-07').status, good.one('LOG-07').reason).toBe('passed');
+    const bad = await scan('logic-engine', { ...msg, repeatPolicy: 'repeatable' }, '?transient');
+    expect(bad.one('LOG-07').status).toBe('failed');
   });
 
   it('is not judged for an event that cannot be counted', async () => {
@@ -113,6 +126,11 @@ describe('once or every time (frequency)', () => {
 });
 
 describe('the reset control', () => {
+  it('is not tested for a rule with one item: there is no partial progress to clear', async () => {
+    const { one } = await scan('logic-engine', { resetControl: 'Start over', requiredItems: [{ label: 'Alpha' }] });
+    expect(one('LOG-08').status).toBe('not_applicable');
+  });
+
   it('passes when it clears progress, and fails when it only clears the display', async () => {
     const good = await scan('logic-engine', { resetControl: 'Start over' });
     expect(good.one('LOG-08').status, good.one('LOG-08').reason).toBe('passed');
@@ -123,12 +141,21 @@ describe('the reset control', () => {
 });
 
 describe('reset policy between scenarios', () => {
-  it('"reload" keeps what the course saved in the browser, so a course that saves progress is already unlocked and the test says so', async () => {
-    const { one } = await scan('logic-engine', { resetPolicy: 'reload' });
+  it('"reload" keeps what the course saved in the browser, so later tries are not clean: they are blocked, never a defect', async () => {
+    const { one, findings } = await scan('logic-engine', { resetPolicy: 'reload' });
     // LOG-02 runs several omission scenarios; after the first, saved progress carries over and the screen is not clean.
     const e = one('LOG-02');
     expect(e.trace.some((t) => /Reset policy "reload"/.test(t.detail))).toBe(true);
-    expect(['failed', 'blocked']).toContain(e.status);
+    expect(e.status).toBe('blocked');
+    expect(e.reason).toMatch(/could not start from a clean screen/);
+    expect(findings()).toEqual([]);
+  });
+
+  it('"none" runs the tries one after another on the same screen, and never reports carried-over state as a defect', async () => {
+    const { one, findings } = await scan('logic-engine', { resetPolicy: 'none' });
+    expect(one('LOG-02').trace.some((t) => /Reset policy "none"/.test(t.detail))).toBe(true);
+    expect(one('LOG-02').status).toBe('blocked');
+    expect(findings()).toEqual([]);
   });
 
   it('"reload" on a course that saves nothing behaves like a fresh copy', async () => {
@@ -155,6 +182,14 @@ describe('drag and drop', () => {
     const { one } = await scan('logic-drag', drag, '?anywhere');
     expect(one('DND-03').status).toBe('failed');
   });
+
+  it('a drag that does nothing is never a pass for the wrong-target or outside checks', async () => {
+    // The drag items name chips that are not on this screen's targets: nothing the scan does completes the rule.
+    const { one } = await scan('logic-drag', { requiredItems: [{ label: 'drag: Chip One -> Zone B' }, { label: 'drag: Chip Two -> Zone A' }], prerequisites: [] });
+    expect(one('DND-01').status).toBe('failed');
+    expect(one('DND-02').status).toBe('blocked');
+    expect(one('DND-03').status).toBe('blocked');
+  });
 });
 
 describe('media gates', () => {
@@ -165,9 +200,15 @@ describe('media gates', () => {
     expect(one('MED-01').status, one('MED-01').reason).toBe('passed');
   });
 
-  it('a course that unlocks on play fails LOG-09, and one that never unlocks fails MED-01', async () => {
-    expect((await scan('logic-media-gate', media, '?early')).one('LOG-09').status).toBe('failed');
-    expect((await scan('logic-media-gate', media, '?never')).one('MED-01').status).toBe('failed');
+  it('a course that unlocks on play fails LOG-09 and MED-01, and one that never unlocks fails MED-01', async () => {
+    const early = await scan('logic-media-gate', media, '?early');
+    expect(early.one('LOG-09').status).toBe('failed');
+    expect(early.one('MED-01').status).toBe('failed');
+    expect(early.one('MED-01').reason).toMatch(/before the media finished/);
+    const never = await scan('logic-media-gate', media, '?never');
+    expect(never.one('MED-01').status).toBe('failed');
+    // Holding the media back proves nothing when finishing it does not work either.
+    expect(never.one('LOG-09').status).toBe('blocked');
   });
 });
 

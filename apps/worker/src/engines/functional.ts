@@ -1011,6 +1011,8 @@ interface Scenario {
   noEarlyFire: boolean;
   /** A media item that is started but not left to finish, to show that starting it is not enough. */
   startOnly?: RuleItem;
+  /** The working path, tried first: if it does not pass, the wrong path that follows cannot be judged. */
+  control?: true;
 }
 
 const itemName = (item: RuleItem) => parseMediaItem(item.label)?.control ?? item.label;
@@ -1112,7 +1114,7 @@ async function activateItem(top: Page, root: Page, item: RuleItem, t: Tracer, op
   // Found before the click: a play control often renames itself once pressed.
   const media = parseMediaItem(item.label) ? await nearestMedia(found.loc) : undefined;
   if (media === null) return { ok: false, why: `No audio or video was found beside "${name}", so the rule cannot tell when it has finished.` };
-  if (await isDisabled(found.loc)) return { ok: false, why: `"${name}" is disabled${opts.prerequisite ? '' : '. A prerequisite of the rule may be missing'}.` };
+  if (await isDisabled(found.loc)) return { ok: false, why: `"${name}" is disabled, so it could not be used.` };
   await found.loc.click({ timeout: STEP_TIMEOUT_MS });
   t.add('action', `${what}Activate "${name}"${opts.again ? ' (again)' : ''}.`, opts.data);
   await quick();
@@ -1133,6 +1135,10 @@ async function waitMediaEnd(root: Page, media: ElementHandle<HTMLMediaElement>, 
 
 /** How long the rule's event is waited for, or watched to stay absent. */
 const ruleWait = (rule: BehaviorRule) => Math.min(Math.max(rule.timingWindowMs, 200), MAX_RULE_WAIT_MS);
+
+/** True when the scan has too little time left to wait `ms` and still finish: the check is then left unfinished, never judged on a shorter wait. */
+const noTimeFor = (deadline: number, ms: number) => Date.now() + ms + 2_000 > deadline;
+const OUT_OF_TIME: Outcome = { status: 'skipped', reason: 'The scan ran out of time during this check, so it was not finished.', actual: 'Not finished.' };
 
 async function waitFor(obs: Observer, ms: number): Promise<boolean> {
   const deadline = Date.now() + ms;
@@ -1163,15 +1169,21 @@ async function nextScreen(prev: Screen, p: Planned, input: FunctionalInput, navT
     return prev;
   }
   const context = rule.resetPolicy === 'reload' ? prev.page.context() : await input.newContext();
-  const page = await context.newPage();
-  const re = await replay(page, input.targetUrl, path, navTimeout, t);
-  const close = rule.resetPolicy === 'reload' ? () => page.close().catch(() => undefined) : () => context.close().catch(() => undefined);
-  if (!re.ok) {
+  let page: Page | undefined;
+  const close = async () => void (rule.resetPolicy === 'reload' ? await page?.close().catch(() => undefined) : await context.close().catch(() => undefined));
+  try {
+    page = await context.newPage();
+    const re = await replay(page, input.targetUrl, path, navTimeout, t);
+    if (!re.ok) {
+      await close();
+      return { error: re.why };
+    }
+    t.add('note', rule.resetPolicy === 'reload' ? 'Reset policy "reload": the screen was opened again in the same browser, so what the course saved in the browser (local storage, cookies) is kept. Progress saved through the LMS is not.' : 'The screen was opened again in a fresh browser.');
+    return { page, root: await ruleRoot(page, rule, t), close };
+  } catch (err) {
     await close();
-    return { error: re.why };
+    return { error: truncate((err as Error).message, 200) };
   }
-  t.add('note', rule.resetPolicy === 'reload' ? 'Reset policy "reload": the screen was opened again in the same browser, so anything the course saved there is kept.' : 'The screen was opened again in a fresh browser.');
-  return { page, root: await ruleRoot(page, rule, t), close: async () => void (await close()) };
 }
 
 async function testRule(page: Page, p: Planned, cap: string, input: FunctionalInput, navTimeout: number, t: Tracer): Promise<Outcome> {
@@ -1185,9 +1197,9 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
     case 'rule_revisit':
       return testRevisit(first, p, input, navTimeout, t);
     case 'rule_frequency':
-      return testFrequency(first, rule, t);
+      return testFrequency(first, rule, input.deadline, t);
     case 'rule_reset':
-      return testReset(first, rule, t);
+      return testReset(first, rule, input.deadline, t);
   }
 
   const media = required.filter((x) => parseMediaItem(x.label));
@@ -1239,7 +1251,9 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
     }
     case 'rule_media_gate':
       if (!media.length) return { status: 'not_applicable', reason: 'The rule has no media item (media: play control), so there is no media condition to hold back.' };
-      scenarios = media.map((m) => ({ name: `Every other item activated, "${itemName(m)}" started but not left to finish`, clicks: [...required.filter((x) => x !== m), m], startOnly: m, expect: 'absent' as const, noEarlyFire: false }));
+      // The working path first: if finishing the media does not complete the rule either, holding it back proves nothing.
+      // The working path only has to complete the rule here; whether it waits for the media's end is MED-01.
+      scenarios = [{ name: 'Activate every item, letting each media item play to its end', clicks: required, expect: 'fires', noEarlyFire: false, control: true }, ...media.map((m) => ({ name: `Every other item activated, "${itemName(m)}" started but not left to finish`, clicks: [...required.filter((x) => x !== m), m], startOnly: m, expect: 'absent' as const, noEarlyFire: false }))];
       break;
     case 'rule_media_complete':
       if (!media.length) return { status: 'not_applicable', reason: 'The rule has no media item (media: play control).' };
@@ -1255,14 +1269,14 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
       const other = drags.map((d) => parseDragItem(d.label)!).find((d) => d.to.toLowerCase() !== lastTo.toLowerCase());
       if (!last || !other) return { status: 'not_applicable', reason: 'The rule needs two drags onto different targets to try an item on the wrong one.' };
       const wrong: RuleItem = { label: `drag: ${parseDragItem(last.label)!.from} -> ${other.to}` };
-      scenarios = [{ name: `Drop "${parseDragItem(last.label)!.from}" on "${other.to}" instead of "${lastTo}", every other item done`, clicks: required.map((x) => (x === last ? wrong : x)), expect: 'absent', noEarlyFire: false }];
+      scenarios = [{ name: 'Drag every item onto its own target', clicks: required, expect: 'fires', noEarlyFire: true, control: true }, { name: `Drop "${parseDragItem(last.label)!.from}" on "${other.to}" instead of "${lastTo}", every other item done`, clicks: required.map((x) => (x === last ? wrong : x)), expect: 'absent', noEarlyFire: false }];
       break;
     }
     case 'rule_drop_outside': {
       const last = drags[drags.length - 1];
       if (!last) return { status: 'not_applicable', reason: 'The rule has no drag item (drag: item -> place).' };
       const outside: RuleItem = { label: `drag: ${parseDragItem(last.label)!.from} -> ${OUTSIDE}` };
-      scenarios = [{ name: `Drop "${parseDragItem(last.label)!.from}" away from every target, every other item done`, clicks: required.map((x) => (x === last ? outside : x)), expect: 'absent', noEarlyFire: false }];
+      scenarios = [{ name: 'Drag every item onto its own target', clicks: required, expect: 'fires', noEarlyFire: true, control: true }, { name: `Drop "${parseDragItem(last.label)!.from}" away from every target, every other item done`, clicks: required.map((x) => (x === last ? outside : x)), expect: 'absent', noEarlyFire: false }];
       break;
     }
     default:
@@ -1273,18 +1287,30 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
   let screen = first;
   try {
     for (const [idx, sc] of scenarios.entries()) {
+      if (Date.now() > input.deadline) return OUT_OF_TIME;
       // Each scenario starts as the rule's reset policy says. The first one uses the page that was already opened.
+      // With "reload" or "none", what the last scenario did may still count, so the screen is not known to be clean.
+      const dirty = idx > 0 && rule.resetPolicy !== 'fresh_context';
       if (idx > 0) {
         const next = await nextScreen(screen, p, input, navTimeout, t);
         if ('error' in next) return { status: 'blocked', reason: `The screen could not be opened again for "${sc.name}": ${next.error}`, actual: `Completed ${done.length} of ${scenarios.length} scenarios.` };
         if (next !== screen) await screen.close();
         screen = next;
       }
-      const pre = await doPrerequisites(screen.page, screen.root, rule, t);
-      if (pre) return pre;
+      // With "none" the screen is where the last scenario left it, so its prerequisites are already done.
+      if (!(idx > 0 && rule.resetPolicy === 'none')) {
+        const pre = await doPrerequisites(screen.page, screen.root, rule, t);
+        if (pre) return pre;
+      }
       const obs = await makeObserver(screen.page, screen.root, rule, t);
       if (!obs.ok) return { status: 'blocked', reason: obs.why };
-      const r = await runScenario(screen.page, screen.root, rule, sc, obs, t);
+      let r = await runScenario(screen.page, screen.root, rule, sc, obs, t, input.deadline);
+      if (r.status === 'failed' && dirty) {
+        r = { ...r, status: 'blocked', reason: `This try could not start from a clean screen: the rule's reset policy ("${rule.resetPolicy}") keeps what the last try did, so the result cannot be judged. Against the rule as written: ${r.reason ?? 'it failed'}` };
+      }
+      if (sc.control && r.status === 'failed') {
+        r = { ...r, status: 'blocked', reason: `The working path did not complete the rule either (${r.reason ?? 'it failed'}), so the wrong one cannot be judged. See LOG-01.` };
+      }
       done.push(sc.name);
       if (r.status !== 'passed') return { ...r, actual: `${r.actual ?? ''} (scenario: ${sc.name}; ${done.length} of ${scenarios.length} run${required.length > MAX_OMISSIONS && cap === 'rule_premature' ? `; sampled: only the first ${MAX_OMISSIONS} of ${required.length} omissions were tried` : ''})`.trim() };
     }
@@ -1319,6 +1345,11 @@ async function testRevisit(first: Screen, p: Planned, input: FunctionalInput, na
   const required = rule.requiredItems;
   if (required.length < 2) return { status: 'not_applicable', reason: 'The rule has a single required item, so there is no partial progress to keep or lose.' };
   const keeps = rule.revisitPolicy === 'keeps_progress';
+  // Progress a SCORM course saves through the LMS (suspend data) is not handed back when the screen is opened again.
+  if (await first.page.evaluate(() => Boolean((window as unknown as { __cqaScorm?: unknown }).__cqaScorm)).catch(() => false)) {
+    return { status: 'blocked', reason: 'This course runs with the scan\'s SCORM test harness, which does not hand saved LMS progress back when the screen is opened again, so leaving and coming back cannot be judged. Check it by hand in an LMS.' };
+  }
+  if (noTimeFor(input.deadline, ruleWait(rule) + navTimeout)) return OUT_OF_TIME;
   const pre = await doPrerequisites(first.page, first.root, rule, t);
   if (pre) return pre;
   const obs = await makeObserver(first.page, first.root, rule, t);
@@ -1327,14 +1358,13 @@ async function testRevisit(first: Screen, p: Planned, input: FunctionalInput, na
   const last = required[required.length - 1]!;
   const blocked = await activateAll(first, required.slice(0, -1), t);
   if (blocked) return blocked;
-  // Leave: the screen is opened again in the same browser, and the old one is closed.
+  // Leave: the screen is opened again in the same browser. The first page stays open, as its screenshot is the test's evidence of the start.
   const path = input.replay.find((r) => r.stateId === p.stateId)!;
   const back = await first.page.context().newPage();
   try {
     const re = await replay(back, input.targetUrl, path, navTimeout, t);
     if (!re.ok) return { status: 'blocked', reason: `The screen could not be opened again after leaving it: ${re.why}` };
-    await first.page.close().catch(() => undefined);
-    t.add('action', 'Leave the screen and come back to it (opened again in the same browser).');
+    t.add('action', 'Leave the screen and come back to it (opened again in the same browser; what the course saved in the browser is kept).');
     const root = await ruleRoot(back, rule, t);
     const screen: Screen = { page: back, root, close: async () => undefined };
     // A prerequisite that the kept progress already covers may no longer be offered; that is not a failure.
@@ -1350,8 +1380,10 @@ async function testRevisit(first: Screen, p: Planned, input: FunctionalInput, na
     const fired = await waitFor(obs2, ruleWait(rule));
     t.add('observed', `After coming back and using "${itemName(last)}", ${obs2.describe}: ${fired}.`);
     t.add('asserted', `The rule says leaving and coming back ${keeps ? 'keeps progress' : 'starts over'}, so the event should ${keeps ? '' : 'not '}follow.`);
-    if (keeps && !fired) return { status: 'failed', reason: 'The progress made before leaving the screen was lost: using the last item after coming back did not complete the rule.', actual: `After leaving with ${required.length - 1} of ${required.length} items done and coming back, using "${itemName(last)}" did not make ${obs2.describe} within ${ruleWait(rule)} ms.` };
-    if (!keeps && fired) return { status: 'failed', reason: 'The screen did not start over: progress from before leaving still counted after coming back.', actual: `After coming back, using only "${itemName(last)}" made ${obs2.describe}.` };
+    const shot = fired === keeps ? undefined : await screenshot(back, input, findState(input, p.stateId), `${p.def.id}: after coming back`, t);
+    const extraEvidence = shot ? [shot] : undefined;
+    if (keeps && !fired) return { status: 'failed', extraEvidence, reason: 'The progress made before leaving the screen was lost: using the last item after coming back did not complete the rule.', actual: `After leaving with ${required.length - 1} of ${required.length} items done and coming back, using "${itemName(last)}" did not make ${obs2.describe} within ${ruleWait(rule)} ms.` };
+    if (!keeps && fired) return { status: 'failed', extraEvidence, reason: 'The screen did not start over: progress from before leaving still counted after coming back.', actual: `After coming back, using only "${itemName(last)}" made ${obs2.describe}.` };
     return { status: 'passed', actual: keeps ? `Progress was kept: after coming back, using "${itemName(last)}" completed the rule.` : `The screen started over: after coming back, "${itemName(last)}" alone did not complete the rule (watched for ${ruleWait(rule)} ms).` };
   } finally {
     await back.close().catch(() => undefined);
@@ -1362,25 +1394,38 @@ async function testRevisit(first: Screen, p: Planned, input: FunctionalInput, na
  * LOG-07: complete the rule, then use every item again. A rule that happens once must not report again; one that
  * happens every time must. Only events the scan can count are judged.
  */
-async function testFrequency(screen: Screen, rule: BehaviorRule, t: Tracer): Promise<Outcome> {
+async function testFrequency(screen: Screen, rule: BehaviorRule, deadline: number, t: Tracer): Promise<Outcome> {
   const pre = await doPrerequisites(screen.page, screen.root, rule, t);
   if (pre) return pre;
   const obs = await makeObserver(screen.page, screen.root, rule, t);
   if (!obs.ok) return { status: 'blocked', reason: obs.why };
   if (!obs.count) return { status: 'not_applicable', reason: `How often "${obs.describe}" happens cannot be counted on the screen. It can for a completion report or a message.` };
-  if (rule.repeatPolicy === 'repeatable' && rule.expectedEvent !== 'completion_emitted') return { status: 'not_applicable', reason: 'A message that should appear every time cannot be told apart from one still showing from the first time. Only a completion report can be counted for this.' };
+  if (noTimeFor(deadline, 3 * ruleWait(rule))) return OUT_OF_TIME;
   const again = rule.requiredItems.filter((x) => !parseMediaItem(x.label));
   if (!again.length) return { status: 'not_applicable', reason: 'Every required item is media, and repeating media would only pause it.' };
   if (await obs.present()) return { status: 'blocked', reason: `The event was already present before any required item was activated (${obs.describe}).`, actual: 'The event was present at the start.' };
   const b1 = await activateAll(screen, rule.requiredItems, t);
   if (b1) return b1;
   if (!(await waitFor(obs, ruleWait(rule)))) return { status: 'blocked', reason: 'The event did not happen the first time, so how often it happens could not be tested (see LOG-01).', actual: `${obs.describe} did not happen within ${ruleWait(rule)} ms.` };
-  const once = await obs.count();
+  let once = await obs.count();
   t.add('observed', `After the first round: ${obs.describe}, counted ${once} time${once === 1 ? '' : 's'}.`);
+  if (rule.expectedEvent === 'message_shown') {
+    // A message still showing from the first time hides whether it appears again: it has to go away first.
+    const gone = Date.now() + ruleWait(rule);
+    while (Date.now() < gone && (await obs.count()) > 0) await sleep(100);
+    if ((await obs.count()) > 0) return { status: 'manual_review_required', reason: 'The message was still showing from the first time when the items were used again, so whether it appears again cannot be seen. Check it by hand.', actual: `"${rule.eventTarget}" stayed on the screen after the first round.` };
+    t.add('observed', 'The message went away after the first round.');
+    once = 0;
+  }
   const b2 = await activateAll(screen, again, t, true);
   if (b2) return b2;
-  await sleep(ruleWait(rule));
-  const twice = await obs.count();
+  // Watched through the whole window, as a message may come and go again within it.
+  let twice = await obs.count();
+  const until = Date.now() + ruleWait(rule);
+  while (Date.now() < until) {
+    twice = Math.max(twice, await obs.count());
+    await sleep(100);
+  }
   t.add('observed', `After using the items again and waiting ${ruleWait(rule)} ms: counted ${twice} time${twice === 1 ? '' : 's'}.`);
   t.add('asserted', `The rule says the event happens ${rule.repeatPolicy === 'once' ? 'once' : 'every time'}.`);
   if (rule.repeatPolicy === 'once' && twice > once) return { status: 'failed', reason: 'The event happened again when the items were used again, but the rule says it happens once.', actual: `Counted ${once} after the first round and ${twice} after using the items again.` };
@@ -1392,16 +1437,18 @@ async function testFrequency(screen: Screen, rule: BehaviorRule, t: Tracer): Pro
  * LOG-08: use every item but the last, use the reset control, then the last item alone: the event must not follow,
  * because the reset cleared the progress. Then every item: the event must follow, so the reset did not break the rule.
  */
-async function testReset(screen: Screen, rule: BehaviorRule, t: Tracer): Promise<Outcome> {
+async function testReset(screen: Screen, rule: BehaviorRule, deadline: number, t: Tracer): Promise<Outcome> {
   if (!rule.resetControl) return { status: 'not_applicable', reason: 'The rule names no control that starts the activity over, so reset is not tested. Add it to the rule.' };
   const required = rule.requiredItems;
+  if (required.length < 2) return { status: 'not_applicable', reason: 'The rule has a single required item, so there is no partial progress for the reset to clear.' };
+  if (noTimeFor(deadline, 2 * ruleWait(rule))) return OUT_OF_TIME;
   const pre = await doPrerequisites(screen.page, screen.root, rule, t);
   if (pre) return pre;
   const obs = await makeObserver(screen.page, screen.root, rule, t);
   if (!obs.ok) return { status: 'blocked', reason: obs.why };
   if (await obs.present()) return { status: 'blocked', reason: `The event was already present before any required item was activated (${obs.describe}).`, actual: 'The event was present at the start.' };
   const last = required[required.length - 1]!;
-  const b1 = await activateAll(screen, required.length > 1 ? required.slice(0, -1) : [], t);
+  const b1 = await activateAll(screen, required.slice(0, -1), t);
   if (b1) return b1;
   const r = await activateItem(screen.page, screen.root, { label: rule.resetControl }, t);
   if (!r.ok) return { status: 'blocked', reason: `The reset control "${truncate(rule.resetControl, 60)}" could not be used: ${r.why}` };
@@ -1410,19 +1457,17 @@ async function testReset(screen: Screen, rule: BehaviorRule, t: Tracer): Promise
     const again = await activateItem(screen.page, screen.root, { label: preItem }, t, { prerequisite: true });
     if (!again.ok) t.add('note', `The prerequisite "${truncate(preItem, 80)}" was not done again after the reset: ${again.why}`);
   }
-  if (required.length > 1) {
-    const b2 = await activateAll(screen, [last], t);
-    if (b2) return b2;
-    const early = await waitFor(obs, ruleWait(rule));
-    t.add('observed', `After the reset, using only "${itemName(last)}": ${obs.describe}: ${early}.`);
-    if (early) return { status: 'failed', reason: 'The reset did not clear the progress: after it, the last item alone completed the rule.', actual: `${required.length - 1} items were used, then "${rule.resetControl}", then only "${itemName(last)}", and ${obs.describe}.` };
-  }
+  const b2 = await activateAll(screen, [last], t);
+  if (b2) return b2;
+  const early = await waitFor(obs, ruleWait(rule));
+  t.add('observed', `After the reset, using only "${itemName(last)}": ${obs.describe}: ${early}.`);
+  if (early) return { status: 'failed', reason: 'The reset did not clear the progress: after it, the last item alone completed the rule.', actual: `${required.length - 1} items were used, then "${rule.resetControl}", then only "${itemName(last)}", and ${obs.describe}.` };
   const b3 = await activateAll(screen, required, t, true);
   if (b3) return b3;
   const fired = await waitFor(obs, ruleWait(rule));
   t.add('observed', `After the reset, using every item: ${obs.describe}: ${fired}.`);
   if (!fired) return { status: 'failed', reason: 'After the reset, using every required item did not complete the rule again.', actual: `After "${rule.resetControl}" and all ${required.length} items, ${obs.describe} did not happen within ${ruleWait(rule)} ms.` };
-  return { status: 'passed', actual: `"${rule.resetControl}" cleared the progress${required.length > 1 ? `: "${itemName(last)}" alone did not complete the rule` : ''}, and every item afterwards did.` };
+  return { status: 'passed', actual: `"${rule.resetControl}" cleared the progress: "${itemName(last)}" alone did not complete the rule, and every item afterwards did.` };
 }
 
 const sameOrder = (a: RuleItem[], b: RuleItem[]) => a.every((x, i) => x === b[i]);
@@ -1498,7 +1543,7 @@ async function makeObserver(page: Page, root: Page, rule: BehaviorRule, t: Trace
   }
 }
 
-async function runScenario(page: Page, root: Page, rule: BehaviorRule, sc: Scenario, obs: Observer, t: Tracer): Promise<Outcome> {
+async function runScenario(page: Page, root: Page, rule: BehaviorRule, sc: Scenario, obs: Observer, t: Tracer, deadline = Number.POSITIVE_INFINITY): Promise<Outcome> {
   t.add('note', `Scenario: ${sc.name}.`);
   if (await obs.present()) {
     t.add('observed', `Before any click, ${obs.describe} already.`);
@@ -1520,6 +1565,15 @@ async function runScenario(page: Page, root: Page, rule: BehaviorRule, sc: Scena
       started = r.media;
       t.add('note', `"${name}" was started and is deliberately not left to finish.`);
     } else if (r.media) {
+      // The event must wait for the media's end, not follow the press of play.
+      if (sc.noEarlyFire) {
+        await sleep(350);
+        if (await obs.present()) {
+          t.add('observed', `Right after "${name}" was started, before it finished, ${obs.describe}.`);
+          return { status: 'failed', reason: 'The event fired before the media finished.', actual: `"${name}" was started and, before it reached its end, ${obs.describe}.` };
+        }
+      }
+      if (noTimeFor(deadline, 0)) return OUT_OF_TIME;
       const blocked = await waitMediaEnd(root, r.media, name, t);
       if (blocked) return blocked;
     }
@@ -1539,6 +1593,7 @@ async function runScenario(page: Page, root: Page, rule: BehaviorRule, sc: Scena
     }
   }
   const wait = ruleWait(rule);
+  if (noTimeFor(deadline, Math.max(wait, 800))) return OUT_OF_TIME;
   if (sc.expect === 'fires') {
     const fired = await waitFor(obs, wait);
     t.add('observed', fired ? `After the final item, ${obs.describe}.` : `After the final item and ${wait} ms, ${obs.describe} did not happen.`);

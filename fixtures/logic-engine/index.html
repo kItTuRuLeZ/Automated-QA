@@ -7,7 +7,7 @@
   <main>
     <h1>Activity: three topics</h1>
     <p>Press Start activity, then open all three topics. Next unlocks and a message appears once. Progress is saved in this browser, and Start over clears it.</p>
-    <p>Defects on request: ?forget (progress is not saved), ?twice (the message appears again when the topics are opened again), ?badreset (Start over clears the display but not the count).</p>
+    <p>Defects on request: ?forget (progress is not saved), ?twice (the message appears again when the topics are opened again), ?badreset (Start over clears the display but not the count). ?transient makes the message go away after a moment.</p>
     <p><button type="button" id="start">Start activity</button> <button type="button" id="reset">Start over</button></p>
     <div id="items">
       <button type="button" class="item" id="item-a" disabled>Alpha</button>
@@ -20,14 +20,14 @@
   </main>
   <script>
     var q = location.search;
-    var forget = q.indexOf('forget') !== -1, twice = q.indexOf('twice') !== -1, badreset = q.indexOf('badreset') !== -1;
+    var forget = q.indexOf('forget') !== -1, twice = q.indexOf('twice') !== -1, badreset = q.indexOf('badreset') !== -1, transient = q.indexOf('transient') !== -1;
     var KEY = 'cqa-logic-engine';
     var state = { started: false, seen: {}, done: false, round: {} };
     if (!forget) { try { var saved = JSON.parse(localStorage.getItem(KEY) || 'null'); if (saved) state = saved; } catch (e) {} }
     var items = [].slice.call(document.querySelectorAll('.item'));
     var count = function (o) { return Object.keys(o).length; };
     function save() { if (!forget) localStorage.setItem(KEY, JSON.stringify(state)); }
-    function say() { var p = document.createElement('p'); p.textContent = 'All topics reviewed'; document.getElementById('log').appendChild(p); }
+    function say() { var p = document.createElement('p'); p.textContent = 'All topics reviewed'; document.getElementById('log').appendChild(p); if (transient) setTimeout(function () { p.remove(); }, 800); }
     function render() {
       items.forEach(function (b) { b.disabled = !state.started; });
       document.getElementById('progress').textContent = count(state.seen) + ' of 3 opened';

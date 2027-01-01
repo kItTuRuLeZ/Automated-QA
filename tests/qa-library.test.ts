@@ -63,7 +63,8 @@ describe('starter library', () => {
     }
     const byClass = (c: string) => starterDefinitions().filter((d) => d.automation === c).length;
     expect(byClass('automated') + byClass('partially_automated')).toBeGreaterThan(10);
-    expect(byClass('manual')).toBeGreaterThan(30); // most interactions have no adapter yet and say so
+    // Phase 04 (January 2027) automated 8 rule cases (LOG-06 to LOG-09, DND-01 to DND-03, MED-01), leaving 25 manual.
+    expect(byClass('manual')).toBeGreaterThan(20); // many interactions still have no adapter, and say so
   });
 
   it('seeds once, never overwrites a case a person edited, and keeps history', () => {

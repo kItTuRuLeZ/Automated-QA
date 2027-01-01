@@ -212,7 +212,7 @@ function RuleForm({ projectId, rule, initial, onDone }: { projectId: string; rul
       <div className="field">
         <label htmlFor="r-pre">Do these first (optional, one per line)</label>
         <textarea id="r-pre" rows={2} value={prereqs} onChange={(e) => setPrereqs(e.target.value)} aria-describedby="r-pre-h" placeholder="Start activity" />
-        <p id="r-pre-h" className="help">Steps the scan does before each test of this rule, such as a Start button. If one cannot be done, the test is reported as blocked, not failed.</p>
+        <p id="r-pre-h" className="help">Steps the scan does at the start of each test of this rule, such as a Start button. If one cannot be done then, the test is reported as blocked, not failed.</p>
       </div>
       <p>
         <button type="button" className="btn btn-small" onClick={() => setPick((p) => !p)} aria-expanded={pick}>

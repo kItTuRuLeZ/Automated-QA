@@ -87,8 +87,8 @@ const ROWS: Row[] = [
   { id: 'LOG-03', area: 'Duplicate-count protection', category: 'Interaction logic', type: 'required_item_group', title: 'Repeated clicks on one item do not complete the group', action: 'Repeatedly click one item while others remain untouched', expected: 'Completion does not falsely trigger', automation: 'automated', capability: 'rule_duplicate', severity: 'high' },
   { id: 'LOG-04', area: 'Order independence', category: 'Interaction logic', type: 'required_item_group', title: 'Representative click orders behave the same', action: 'Test representative click orders', expected: 'Behavior is consistent when the rule is order-independent', automation: 'automated', capability: 'rule_order', severity: 'high', note: 'Tests listed, reverse and shuffled orders. It does not claim to try every possible order.' },
   { id: 'LOG-05', area: 'Sequence dependency', category: 'Interaction logic', type: 'required_item_group', title: 'Only declared sequences trigger the event', action: 'Test valid and invalid sequences', expected: 'Only declared valid sequences trigger the event', automation: 'automated', capability: 'rule_sequence', severity: 'high' },
-  { id: 'LOG-06', area: 'Partial state', category: 'Interaction logic', type: 'required_item_group', title: 'State after leaving and returning', action: 'Leave/return or reload after some actions', expected: 'State matches the declared persistence policy', automation: 'automated', capability: 'rule_revisit', note: 'Tested for behavior rules that say what leaving and coming back does. The scan reopens the screen in the same browser.' },
-  { id: 'LOG-07', area: 'Event frequency', category: 'Interaction logic', type: 'required_item_group', title: 'Event frequency matches once or repeat policy', action: 'Complete requirements then repeat actions', expected: 'Event frequency matches the declared once/repeat policy', automation: 'automated', capability: 'rule_frequency', note: 'Tested where the event can be counted: a completion report, a message, or a dialog that opens.' },
+  { id: 'LOG-06', area: 'Partial state', category: 'Interaction logic', type: 'required_item_group', title: 'State after leaving and returning', action: 'Leave/return or reload after some actions', expected: 'State matches the declared persistence policy', automation: 'automated', capability: 'rule_revisit', note: 'Tested for behavior rules that say what leaving and coming back does. The scan reopens the screen in the same browser, so progress saved in the browser is kept; progress a SCORM course saves through the LMS is not, and such a course is reported as blocked.' },
+  { id: 'LOG-07', area: 'Event frequency', category: 'Interaction logic', type: 'required_item_group', title: 'Event frequency matches once or repeat policy', action: 'Complete requirements then repeat actions', expected: 'Event frequency matches the declared once/repeat policy', automation: 'automated', capability: 'rule_frequency', note: 'Tested where the event can be counted: a completion report, or a message that goes away between tries.' },
   { id: 'LOG-08', area: 'Reset logic', category: 'Interaction logic', type: 'required_item_group', title: 'Reset clears counters, visited states and outcomes', action: 'Reset and repeat', expected: 'Required counters, visited states, and outcomes reset correctly', automation: 'automated', capability: 'rule_reset', note: 'Tested for behavior rules that name the reset control.' },
   { id: 'LOG-09', area: 'Combined conditions', category: 'Interaction logic', type: 'required_item_group', title: 'Event waits until every condition is met', action: 'Satisfy clicks but not required media/time/answer condition', expected: 'Event waits until all conditions are met', automation: 'automated', capability: 'rule_media_gate', note: 'Tested for behavior rules with a media item: the media is started but not finished.' },
   { id: 'LOG-10', area: 'Conditional variables', category: 'Interaction logic', type: 'general', title: 'Visible outcomes match the declared variable rules', action: 'Exercise configured input/state combinations', expected: 'Visible outcomes match the declared rules', automation: 'manual', note: 'Variables are not readable in published output without a supported observation mechanism.' },
@@ -155,6 +155,14 @@ const ASSERT_BY_CAP: Partial<Record<EngineCapability, { actions: TestAction[]; a
   rule_duplicate: { actions: [{ kind: 'reset', policy: 'fresh_context' }, { kind: 'activate', target: 'one required item', times: 4 }], assertions: [{ kind: 'event_absent', event: 'the rule\'s expected event', observeMs: 1500 }] },
   rule_order: { actions: [{ kind: 'reset', policy: 'fresh_context' }, { kind: 'activate_all', group: 'required items', order: 'reverse' }], assertions: [{ kind: 'event_fires', event: 'the rule\'s expected event', withinMs: 2000 }] },
   rule_sequence: { actions: [{ kind: 'reset', policy: 'fresh_context' }, { kind: 'activate_all', group: 'required items', order: 'listed' }], assertions: [{ kind: 'event_fires', event: 'the rule\'s expected event', withinMs: 2000 }] },
+  rule_revisit: { actions: [{ kind: 'activate_all', group: 'required items', skip: ['the last item'] }, { kind: 'reload' }, { kind: 'activate', target: 'the last item' }], assertions: [{ kind: 'manual_review', question: 'Did the event follow (progress kept) or not (starts over), as the rule says?' }] },
+  rule_frequency: { actions: [{ kind: 'activate_all', group: 'required items' }, { kind: 'activate_all', group: 'required items' }], assertions: [{ kind: 'manual_review', question: 'Did the event happen once, or every time, as the rule says?' }] },
+  rule_reset: { actions: [{ kind: 'activate_all', group: 'required items', skip: ['the last item'] }, { kind: 'activate', target: 'the reset control' }, { kind: 'activate', target: 'the last item' }], assertions: [{ kind: 'event_absent', event: 'the rule\'s expected event', observeMs: 2000 }] },
+  rule_media_gate: { actions: [{ kind: 'activate_all', group: 'required items' }], assertions: [{ kind: 'event_absent', event: 'the rule\'s expected event while the media has not finished', observeMs: 800 }] },
+  rule_media_complete: { actions: [{ kind: 'activate_all', group: 'required items' }], assertions: [{ kind: 'event_fires', event: 'the rule\'s expected event after the media ends', withinMs: 2000 }] },
+  rule_drop_correct: { actions: [{ kind: 'activate_all', group: 'required items (drags)' }], assertions: [{ kind: 'event_fires', event: 'the rule\'s expected event', withinMs: 2000 }] },
+  rule_drop_wrong: { actions: [{ kind: 'activate_all', group: 'required items, one dropped on another item\'s target' }], assertions: [{ kind: 'event_absent', event: 'the rule\'s expected event', observeMs: 2000 }] },
+  rule_drop_outside: { actions: [{ kind: 'activate_all', group: 'required items, one dropped away from every target' }], assertions: [{ kind: 'event_absent', event: 'the rule\'s expected event', observeMs: 2000 }] },
 };
 
 const SOURCES_BY_CAP: Partial<Record<EngineCapability, string[]>> = {
@@ -163,6 +171,14 @@ const SOURCES_BY_CAP: Partial<Record<EngineCapability, string[]>> = {
   rule_duplicate: ['Ordered action trace', 'Unique items completed', 'Observation window length'],
   rule_order: ['Ordered action trace for each order tried', 'Event observation'],
   rule_sequence: ['Ordered action trace for each sequence tried', 'Event observation'],
+  rule_revisit: ['Ordered action trace', 'Event observation after coming back', 'Screenshot after coming back when it fails'],
+  rule_frequency: ['Ordered action trace', 'Event count after each round'],
+  rule_reset: ['Ordered action trace', 'Event observation after the reset'],
+  rule_media_gate: ['Ordered action trace', 'Media position', 'Observation window length'],
+  rule_media_complete: ['Ordered action trace', 'Media end', 'Event observation'],
+  rule_drop_correct: ['Ordered drag trace', 'Event observation'],
+  rule_drop_wrong: ['Ordered drag trace', 'Observation window length'],
+  rule_drop_outside: ['Ordered drag trace', 'Observation window length'],
 };
 
 export function starterDefinitions(): TestDefinition[] {
@@ -204,7 +220,7 @@ export function starterDefinitions(): TestDefinition[] {
 }
 
 function applicabilityFor(r: Row): string {
-  if (r.id.startsWith('LOG-')) return 'Applies where a behavior rule is configured for the screen. Without one, the expected behavior is unknown and the case needs a person.';
+  if (r.id.startsWith('LOG-') || r.capability?.startsWith('rule_')) return 'Applies where a behavior rule is configured for the screen. Without one, the expected behavior is unknown and the case needs a person.';
   if (r.capability === 'mapped') return 'Judged from the checks the scan already runs; the result is recorded against the case.';
   if (r.automation === 'manual') return 'A person decides whether the course has this interaction. There is no automation for it yet.';
   return `Applies to screens where the scanner detects ${r.area.toLowerCase()} controls.`;
@@ -219,7 +235,7 @@ export function seedStarterLibrary(qa: QaStore): { added: number; total: number 
     const old = existing.get(d.id);
     // A starter case the engine can now run picks that up. A case a person imported or wrote is never changed.
     if (old && old.origin === 'starter' && old.automation === 'manual' && !old.body.requiredCapability && d.body.requiredCapability) {
-      qa.saveDefinition({ ...old, automation: d.automation, body: { ...old.body, requiredCapability: d.body.requiredCapability, actions: d.body.actions, assertions: d.body.assertions, evidence: d.body.evidence } }, 'system', 'The scanner can now run this case');
+      qa.saveDefinition({ ...old, automation: d.automation, body: { ...old.body, requiredCapability: d.body.requiredCapability, actions: d.body.actions, assertions: d.body.assertions, evidence: d.body.evidence, preconditions: d.body.preconditions, applicability: d.body.applicability, expectedResult: d.body.expectedResult } }, 'system', 'The scanner can now run this case');
       continue;
     }
     if (have.has(d.id)) continue;
