@@ -58,3 +58,28 @@ The 2 unseen blocks are knowledge checks after a wrong first answer; both carry 
 Checks: full suite 578 passed, 0 failed; tool UI tests 3 passed; scorecard 0 of 172 good checks wrongly failed, 0 of 2 repeat scans differed. Independent review: 6 findings, all fixed.
 
 Not done: tests for labeled graphic, timeline, matching, sorting and scenario blocks (no real export to build them from yet; they are listed for a check by hand). Pop-ups and late-loading content rely on the existing checks.
+
+## Phase 04: functional assertion engine
+
+Done 1 January 2027.
+
+What the engine now does with a behavior rule:
+
+- Runs the rule's prerequisites ("do these first") before each try. If one cannot be done, the check is blocked, not failed.
+- Follows the rule's reset policy between tries: a fresh browser, a reload in the same browser, or no reset. When a try could start from what the last try left behind, a failure is reported as blocked, never as a defect.
+- Finds rule items inside frames as well as on the page.
+- Waits as long as the rule says (200 ms to 30 s), and leaves a check unfinished rather than cut a wait short at the scan's time limit.
+- New checks: LOG-06 (leaving and coming back), LOG-07 (once or every time), LOG-08 (start-over control), LOG-09 and MED-01 (media must finish first), DND-01 to DND-03 (right target, wrong target, dropped outside).
+- Wrong-target, outside and media-held-back checks first require the working path to complete the rule. If it does not, they are blocked.
+- A rule nobody has reviewed or approved never gives a pass or a fail: the result is "needs review".
+
+Proof: `tests/rule-engine.integration.test.ts` (24 tests) on the `logic-engine`, `logic-frame`, `logic-drag` and `logic-media-gate` test courses, each with working and broken copies.
+
+Gate: full suite 602 tests (601 passed, 1 skipped), 3 tool UI tests, scorecard 0 of 172 valid checks wrongly failed and 0 of 2 repeat scans differed.
+
+Not done, and why:
+
+- QUIZ-03 (results match the answers) and QUIZ-04 (retake resets) were planned but not built. The rule model has only a per-question answer spec, with no quiz-level answer set to compare the results screen against. This needs a quiz model first.
+- LOG-06 under the SCORM test harness is blocked, because the harness does not hand saved LMS progress back. It needs a real LMS check.
+- The frame for a rule is chosen before prerequisites run; a rule whose items only appear in a frame after its prerequisites may not be found.
+- A drag dropped "outside" inside a frame uses the page corner, which may still be inside the frame.

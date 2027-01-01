@@ -140,7 +140,9 @@ describe('test library API', () => {
     expect(r.total).toBeGreaterThanOrEqual(72);
     const log01 = r.definitions.find((d: { id: string }) => d.id === 'LOG-01');
     expect(log01).toMatchObject({ automation: 'automated', effectiveAutomation: 'automated', reviewState: 'starter' });
-    expect(r.definitions.find((d: { id: string }) => d.id === 'DND-01').effectiveAutomation).toBe('manual');
+    // Phase 04 automated DND-01; NAV-05 still has no adapter and must stay manual.
+    expect(r.definitions.find((d: { id: string }) => d.id === 'DND-01').effectiveAutomation).toBe('automated');
+    expect(r.definitions.find((d: { id: string }) => d.id === 'NAV-05').effectiveAutomation).toBe('manual');
   });
 
   it('edits a case with a new version and history, refuses to change its ID, and refuses a duplicate create', async () => {
