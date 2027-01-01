@@ -31,3 +31,30 @@ One section per phase of `docs/roadmap/03_PHASED_IMPLEMENTATION_PLAN.md`. Work s
   - The real course's uploaded copy predates the layer change, so its layers show only after a new upload.
   - Several slides of the real course unlock Next only when a layer's timeline plays to the end; the walk waits for narration but cannot always tell.
 - **Gate:** test course fully accounted for; real course improved from 1 to 27 of 63 (October: 19). Pending the owner's approval.
+
+## Phase 03: Rise and HTML adapters
+
+Done 1 January 2027, waiting for approval. Plan: `docs/phase-03-plan.md`.
+
+- One list of supported Rise blocks (PKG-014): each block in the course is listed as a kind the scan has a test for, content only, no test (check by hand), or unknown (check by hand). Unknown blocks are never passed. Knowledge checks are listed as "judged only with an answer-key rule", because the walk only answers them to get past them.
+- Image zoom test (IMG-01): the picture opens larger, loads, and closes.
+- Knowledge checks that require a correct answer hide the blocks after them. Blocks are now counted after the walk answers, and a block never shown says why.
+- The course's own frame is no longer reported as "frame not inspected". Other in-scope frames still are.
+- Exit module is not clicked (it ends the course). Skip links are left to the accessibility checks.
+- Rise-shaped test course (`tests/support/rise-course.ts`): working and broken tabs, accordion, flashcard and image zoom; a gated knowledge check; a labeled graphic and an unknown block. Each working block passes, each broken one fails.
+
+CoBank Rise course, before and after (same code path, data-phase03):
+
+| | Before (641e30c) | After |
+|---|---|---|
+| Lessons reached | 12 of 12 | 12 of 12 |
+| Blocks seen | 75 of 80 | 78 of 80 |
+| Tests passed / failed | 100 / 1 | 102 / 1 |
+| Unrecognised controls | 29 | 15 |
+| False "frame not inspected" | 21 | 0 |
+
+The 2 unseen blocks are knowledge checks after a wrong first answer; both carry a reason. The 1 failure (MED-02) is unchanged from before.
+
+Checks: full suite 578 passed, 0 failed; tool UI tests 3 passed; scorecard 0 of 172 good checks wrongly failed, 0 of 2 repeat scans differed. Independent review: 6 findings, all fixed.
+
+Not done: tests for labeled graphic, timeline, matching, sorting and scenario blocks (no real export to build them from yet; they are listed for a check by hand). Pop-ups and late-loading content rely on the existing checks.
