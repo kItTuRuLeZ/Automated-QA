@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Activity in a frame</title></head>
+<body>
+  <main>
+    <h1>Course player</h1>
+    <p>The activity is shown in a frame, as an LMS or a Rise lesson would.</p>
+    <iframe id="activity" title="Activity" style="width:100%;height:640px;border:1px solid #999"></iframe>
+  </main>
+  <script>document.getElementById('activity').src = '/logic-engine/' + location.search;</script>
+</body>
+</html>

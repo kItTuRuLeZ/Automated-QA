@@ -129,6 +129,9 @@ function RuleForm({ projectId, rule, initial, onDone }: { projectId: string; rul
   const [order, setOrder] = useState<BehaviorRule['orderPolicy']>(base?.orderPolicy ?? 'any_order');
   const [repeat, setRepeat] = useState<BehaviorRule['repeatPolicy']>(base?.repeatPolicy ?? 'once');
   const [reset, setReset] = useState<BehaviorRule['resetPolicy']>(base?.resetPolicy ?? 'fresh_context');
+  const [prereqs, setPrereqs] = useState((base?.prerequisites ?? []).join('\n'));
+  const [revisit, setRevisit] = useState<BehaviorRule['revisitPolicy'] | ''>(base?.revisitPolicy ?? '');
+  const [resetControl, setResetControl] = useState(base?.resetControl ?? '');
   const [destination, setDestination] = useState(base?.destination ?? '');
   const [continueAfter, setContinueAfter] = useState(base?.continueAfter ?? false);
   const [source, setSource] = useState<BehaviorRule['expectationSource']>(base?.expectationSource ?? 'approved_case');
@@ -159,7 +162,7 @@ function RuleForm({ projectId, rule, initial, onDone }: { projectId: string; rul
       await qaApi.saveRule(
         projectId,
         // A quiz needs no separate click list: its required items are the answer key's correct answers, then Submit.
-        { assessment, title, unitMatch, requiredItems: required.trim() || !assessment ? fromLines(required) : [...(assessment.cases.find((c) => c.correct)?.answers ?? assessment.cases[0]!.answers).map((label) => ({ label })), { label: assessment.submit }], optionalItems: fromLines(optional), prerequisites: rule?.prerequisites ?? [], expectedEvent: event, eventTarget: target, timingWindowMs: Math.round(Number(windowSec) * 1000), orderPolicy: order, repeatPolicy: repeat, resetPolicy: reset, destination: destination || undefined, continueAfter, expectationSource: source, reviewState: review },
+        { assessment, title, unitMatch, requiredItems: required.trim() || !assessment ? fromLines(required) : [...(assessment.cases.find((c) => c.correct)?.answers ?? assessment.cases[0]!.answers).map((label) => ({ label })), { label: assessment.submit }], optionalItems: fromLines(optional), prerequisites: prereqs.split('\n').map((x) => x.trim()).filter(Boolean), expectedEvent: event, eventTarget: target, timingWindowMs: Math.round(Number(windowSec) * 1000), orderPolicy: order, repeatPolicy: repeat, resetPolicy: reset, revisitPolicy: revisit || undefined, resetControl: resetControl.trim() || undefined, destination: destination || undefined, continueAfter, expectationSource: source, reviewState: review },
         rule?.id,
       );
       onDone();
@@ -205,6 +208,11 @@ function RuleForm({ projectId, rule, initial, onDone }: { projectId: string; rul
           <textarea id="r-opt" rows={5} value={optional} onChange={(e) => setOptional(e.target.value)} aria-describedby="r-opt-h" />
           <p id="r-opt-h" className="help">Items that must not count toward the requirement. The scan checks they do not.</p>
         </div>
+      </div>
+      <div className="field">
+        <label htmlFor="r-pre">Do these first (optional, one per line)</label>
+        <textarea id="r-pre" rows={2} value={prereqs} onChange={(e) => setPrereqs(e.target.value)} aria-describedby="r-pre-h" placeholder="Start activity" />
+        <p id="r-pre-h" className="help">Steps the scan does before each test of this rule, such as a Start button. If one cannot be done, the test is reported as blocked, not failed.</p>
       </div>
       <p>
         <button type="button" className="btn btn-small" onClick={() => setPick((p) => !p)} aria-expanded={pick}>
@@ -292,6 +300,18 @@ function RuleForm({ projectId, rule, initial, onDone }: { projectId: string; rul
             <option value="reload">A reload</option>
             <option value="none">Where the last test stopped</option>
           </select>
+        </div>
+        <div className="field">
+          <label htmlFor="r-revisit">Leaving and coming back</label>
+          <select id="r-revisit" value={revisit} onChange={(e) => setRevisit(e.target.value as BehaviorRule['revisitPolicy'] | '')}>
+            <option value="">Not stated (not tested)</option>
+            <option value="keeps_progress">Keeps the progress</option>
+            <option value="starts_over">Starts over</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="r-resetctl">Start-over button (optional)</label>
+          <input id="r-resetctl" value={resetControl} onChange={(e) => setResetControl(e.target.value)} maxLength={200} placeholder="Reset" />
         </div>
         <div className="field">
           <label htmlFor="r-src">Where this expectation comes from</label>

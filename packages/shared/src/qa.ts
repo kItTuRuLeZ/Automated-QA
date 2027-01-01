@@ -334,6 +334,10 @@ export interface BehaviorRule {
   orderPolicy: 'any_order' | 'sequence';
   repeatPolicy: 'once' | 'repeatable';
   resetPolicy: 'fresh_context' | 'reload' | 'none';
+  /** What leaving the screen and coming back does to progress on it. Absent: not declared, so LOG-06 is not tested. */
+  revisitPolicy?: 'keeps_progress' | 'starts_over';
+  /** The control that starts the activity over, when it has one (LOG-08). */
+  resetControl?: string;
   /** The expected destination after the event, when the rule has one. */
   destination?: string;
   /**

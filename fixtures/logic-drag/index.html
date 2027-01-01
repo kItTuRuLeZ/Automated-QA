@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Drag activity</title>
+<style>
+  body{font-family:sans-serif;max-width:48rem;margin:2rem auto}
+  .chip,.zone{display:inline-block;margin:1rem;padding:1rem;border:2px solid #333;min-width:6rem;text-align:center;user-select:none}
+  .chip{background:#fd8;cursor:grab}.zone{background:#eef;min-height:3rem}
+  button{font:inherit;padding:.4rem .8rem}button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+  <main>
+    <h1>Drag activity</h1>
+    <p>Drop Chip One on Zone A and Chip Two on Zone B. Next unlocks when both are right.</p>
+    <p>Defects on request: ?anyzone (a chip counts on any zone), ?anywhere (a chip counts wherever it is dropped).</p>
+    <div><span class="chip" id="chip-1">Chip One</span><span class="chip" id="chip-2">Chip Two</span></div>
+    <div><span class="zone" id="zone-a">Zone A</span><span class="zone" id="zone-b">Zone B</span></div>
+    <p id="status" role="status">Nothing placed yet</p>
+    <p><button type="button" id="next" disabled>Next</button></p>
+  </main>
+  <script>
+    var q = location.search, anyzone = q.indexOf('anyzone') !== -1, anywhere = q.indexOf('anywhere') !== -1;
+    var want = { 'chip-1': 'zone-a', 'chip-2': 'zone-b' };
+    var ok = {};
+    var dragging = null;
+    document.querySelectorAll('.chip').forEach(function (c) { c.addEventListener('mousedown', function () { dragging = c; }); });
+    document.addEventListener('mouseup', function (e) {
+      if (!dragging) return;
+      var over = document.elementFromPoint(e.clientX, e.clientY);
+      var zone = over && over.closest ? over.closest('.zone') : null;
+      ok[dragging.id] = anywhere || (zone && (anyzone || zone.id === want[dragging.id])) ? true : false;
+      document.getElementById('status').textContent = Object.keys(ok).filter(function (k) { return ok[k]; }).length + ' of 2 placed';
+      document.getElementById('next').disabled = !(ok['chip-1'] && ok['chip-2']);
+      dragging = null;
+    });
+  </script>
+</body>
+</html>

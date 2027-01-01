@@ -73,6 +73,8 @@ const RuleInput = z.object({
   orderPolicy: z.enum(['any_order', 'sequence']).default('any_order'),
   repeatPolicy: z.enum(['once', 'repeatable']).default('once'),
   resetPolicy: z.enum(['fresh_context', 'reload', 'none']).default('fresh_context'),
+  revisitPolicy: z.enum(['keeps_progress', 'starts_over']).optional(),
+  resetControl: z.string().trim().min(1).max(200).optional(),
   destination: z.string().trim().max(300).optional(),
   continueAfter: z.boolean().optional(),
   expectationSource: z.enum(EXPECTATION_SOURCES).default('approved_case'),

@@ -4,7 +4,7 @@
 <body>
   <main>
     <h1>Gate: read and listen</h1>
-    <p>Next unlocks after the policy is opened and the narration has played to its end. Add ?early to unlock as soon as play is pressed (a defect).</p>
+    <p>Next unlocks after the policy is opened and the narration has played to its end. Add ?early to unlock as soon as play is pressed, or ?never to stay locked (defects).</p>
     <button type="button" id="policy">Open policy</button>
     <div class="player"><audio id="narration" preload="auto" aria-label="Narration"></audio><button type="button" id="play" aria-label="Play narration">Play</button></div>
     <p><button type="button" id="next" disabled>Next</button></p>
@@ -12,7 +12,8 @@
   <script>
     var early = location.search.indexOf('early') !== -1;
     var opened = false, finished = false, next = document.getElementById('next');
-    var check = function () { if (opened && finished) next.disabled = false; };
+    var never = location.search.indexOf('never') !== -1;
+    var check = function () { if (opened && finished && !never) next.disabled = false; };
     document.getElementById('policy').addEventListener('click', function () { opened = true; check(); });
     // Two seconds of quiet tone, made here so the fixture has no binary file.
     var rate = 8000, n = rate * 2, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
