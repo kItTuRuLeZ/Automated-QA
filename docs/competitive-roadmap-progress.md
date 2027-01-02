@@ -83,3 +83,36 @@ Not done, and why:
 - LOG-06 under the SCORM test harness is blocked, because the harness does not hand saved LMS progress back. It needs a real LMS check.
 - The frame for a rule is chosen before prerequisites run; a rule whose items only appear in a frame after its prerequisites may not be found.
 - A drag dropped "outside" inside a frame uses the page corner, which may still be inside the frame.
+
+## Phase 05: evidence, retest and a simpler front end
+
+Done 2 January 2027 (awaiting approval).
+
+Evidence:
+
+- Every failed or errored result has a screenshot taken after the last action, or a note saying why there is none. The store enforces this for every writer (`withEvidenceNote` in `packages/core/src/db/qa-store.ts`).
+- A behavior rule records each try (scenario) with its own steps, status and screenshot (`TestExecution.attempts`). Tries are kept when the scan runs out of time.
+- Static checks that failed say which recorded check failed and why.
+
+Retest:
+
+- `POST /api/runs/:id/rerun` reruns one test (`executionId`), every test on one screen (`unitId`), or only the browser tests a scan left unfinished (`unfinished: true`, also for a stopped scan). Buttons on the screen view and the report.
+- A rerun that matched nothing is recorded as "not tested", never as clean. A rerun has no readiness score ("Part of the course only").
+- A retest after a rerun checks the whole course with the full scan's settings.
+- Comparison calls a finding "new" only if the earlier scan ran that check on that screen.
+
+Front end (FullPass-style, agreed 2 January):
+
+- `#/` is "Scan a course": drop a ZIP or paste a link, one "Play it like a learner" switch. Scanning the same course again makes it the next version, so the report says what changed. A ZIP with the same name as an earlier course asks whether it is a new version. "More options" opens the new-course form and the step-by-step set-up.
+- The report opens with a readiness score out of 100 and a sign-off verdict (`packages/shared/src/readiness.ts`, explained on the Help page), a picture on each problem and what changed since the previous version.
+
+Exports: HTML, Excel and JSON agree on issue, screen and functional-finding counts (`tests/export-consistency.integration.test.ts`). The screen index (Excel "Screens" sheet, HTML "Every screen") was already in place.
+
+Gate: full suite 627 tests (625 passed, 1 skipped; the Storyline walk test timed out while the computer slept and passed on its own rerun), 19 tool screen flows, 3 tool UI tests, scorecard 0 of 172 valid checks wrongly failed and 0 of 2 repeat scans differed. Two independent reviews: 10 and then 7 findings, all fixed with tests.
+
+Known limits:
+
+- A screen rerun reruns only its browser tests, not accessibility or layout checks.
+- The screenshot is taken after the last action, so a brief message that has already gone may not be in it.
+- "Finish the unfinished tests" reruns those tests on the screens already reached; it does not continue the walk into screens the scan never reached.
+- When a course gives a screen no ID, a rerun finds it by title and place in the course; if the walk order changes, it is reported as not reached.
