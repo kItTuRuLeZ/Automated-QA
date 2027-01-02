@@ -24,12 +24,19 @@ Gate: "Every failed assertion has evidence or explicit capture failure; old repo
 6. **Export consistency.** A test that builds the HTML, Excel and JSON exports from one scan and checks that the counts of findings, results by status and screens all agree.
 7. **Progress recovery.** When a worker stops mid-scan, a retest can reuse the screens it had already reached instead of starting from nothing, and the scan says which parts were reused.
 
+8. **A simpler front end (added 2 January 2027 at Karthik's request, modelled on how easy FullPass is to use).**
+   - Start a scan from one page: drop a course ZIP or paste a link, with one switch, "Play it like a learner". No project or checks to choose first; a project is made from the course name. The current steps stay behind "More options".
+   - Report front page: a readiness score out of 100 and a sign-off verdict, then the problems to fix, each with a picture of its screen and the problem marked. After a rescan, the front page says what was fixed, what is still there and what is new.
+   - Plain words throughout; the current detail moves behind "Show technical details". Nothing is removed.
+   - The readiness score is worked out from the results in a fixed, documented way, and a scan with a showstopper can never score as ready.
+
 ## How it is proved
 
 - Test courses with known defects: every failed result has a screenshot or a stated capture failure. One test forces a capture failure and checks the wording.
 - A targeted rerun of one case and of one screen, on a course fixed between runs, reports "fixed"; on an unchanged course, "still failing".
 - The export consistency test on a test scan.
 - Old reports: scans saved by earlier versions (the Phase 02 and Phase 03 data) still open and export, and the database migration tests pass.
+- Tool UI tests for the one-page start and the report front page, plus screenshots of both for your review.
 - Full suite, tool UI tests and scorecard, then an independent review.
 
 No real course scan is needed. I would rerun one failed case on the CoBank scan only as a final check, if you want it.
