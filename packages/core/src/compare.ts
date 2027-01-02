@@ -99,6 +99,11 @@ export function compareRuns(store: Store, beforeId: string, afterId: string): Ru
   const nowFindings = store.listFindings(after.id).filter((f) => f.type !== 'ai_recommendation');
   const nowPrints = new Set(nowFindings.map((f) => f.fingerprint));
   const priorPrints = new Set(priorFindings.map((f) => f.fingerprint));
+  // The checks the earlier scan really ran: a result other than "not tested" or "not applicable", or a finding of its own.
+  const priorRules = new Set([
+    ...(isFinished(before) ? store.listCheckResults(before.id) : []).filter((r) => r.outcome !== 'not_tested' && r.outcome !== 'not_applicable').map((r) => r.ruleId as string),
+    ...store.listFindings(before.id).map((f) => f.ruleId as string),
+  ]);
   const byRule = new Map<string, CheckResult[]>();
   for (const r of isFinished(after) ? store.listCheckResults(after.id) : []) byRule.set(r.ruleId, [...(byRule.get(r.ruleId) ?? []), r]);
   const prior = screens(store, before.id);
@@ -136,6 +141,8 @@ export function compareRuns(store: Store, beforeId: string, afterId: string): Ru
     if (!isFinished(before)) return { status: 'not_retested', reason: `Found later; the earlier scan did not finish (${before.status}), so it may simply not have looked.` };
     const ids = screensOf(f);
     if (ids.length && !ids.some((id) => priorKeySet.has(now.key.get(id) ?? ''))) return { status: 'not_retested', reason: 'Found later, on a screen the earlier scan did not reach.' };
+    // A check the earlier scan never ran (it was turned off, or the earlier scan was a targeted rerun) cannot have missed this.
+    if (!priorRules.has(f.ruleId)) return { status: 'not_retested', reason: 'Found later; the earlier scan did not run this check, so it is not known to be new.' };
     return { status: 'new', reason: 'Found only in the later scan, on a screen the earlier scan also checked.' };
   };
 

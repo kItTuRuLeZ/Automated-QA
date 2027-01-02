@@ -389,17 +389,20 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const prior = isOpaqueId(req.params.id) ? store.getRun(req.params.id) : undefined;
     if (!prior) return notFound(reply, 'Scan not found.');
     if (prior.status !== 'completed' && prior.status !== 'partial') return reply.code(409).send({ error: 'Only a finished scan can be retested.' });
+    // A retest checks everything again: after a targeted rerun, it uses the settings of the full scan that rerun came from.
+    const config = fullScanConfig(store, prior);
+    if (!config) return reply.code(409).send({ error: 'This targeted rerun has no full scan to take its settings from. Start a new scan of the course instead.' });
     // An uploaded course is retested from its upload, with its package file checks recorded again.
     if (prior.config.target.kind === 'package') {
       if (!opts.packages) return reply.code(409).send({ error: 'Uploaded courses cannot be scanned in this setup.' });
-      const out = await retestPackageRun({ store, policy, packagesDir: opts.packages.dir, packagePort: opts.packages.port }, prior);
+      const out = await retestPackageRun({ store, policy, packagesDir: opts.packages.dir, packagePort: opts.packages.port }, { ...prior, config });
       if (out && 'error' in out) return reply.code(out.code).send({ error: out.error });
       if (out) return reply.code(201).send(out.run);
     }
     const url = store.getRunTargetUrl(prior.id)!;
     const decision = await policy.validateTarget(url, prior.config.scope);
     if (!decision.ok) return reply.code(422).send({ error: decision.detail, reason: decision.reason, ruleId: 'NET-001' });
-    return reply.code(201).send(store.createRun(prior.config, url, prior.id));
+    return reply.code(201).send(store.createRun(config, url, prior.id));
   });
 
   // A targeted rerun: one test on one screen, or every test on one screen, run again as a new scan linked to this one.
@@ -407,10 +410,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string }; Body: { executionId?: string; unitId?: string; unfinished?: boolean } }>('/api/runs/:id/rerun', async (req, reply) => {
     const prior = isOpaqueId(req.params.id) ? store.getRun(req.params.id) : undefined;
     if (!prior) return notFound(reply, 'Scan not found.');
-    if (prior.status !== 'completed' && prior.status !== 'partial') return reply.code(409).send({ error: 'Only a finished scan can be rerun.' });
+    // A scan that was stopped (cancelled) can still have its unfinished tests finished.
+    const finished = prior.status === 'completed' || prior.status === 'partial' || (req.body?.unfinished === true && prior.status === 'cancelled');
+    if (!finished) return reply.code(409).send({ error: 'Only a finished or stopped scan can be rerun.' });
+    const base = fullScanConfig(store, prior);
+    if (!base) return reply.code(409).send({ error: 'This targeted rerun has no full scan to take its settings from.' });
     const qa = new QaStore(store.db);
     const units = new Map(qa.listUnits(prior.id).map((u) => [u.id, u]));
-    const screenOf = (u: { title: string; sourceId?: string }) => ({ title: u.title, ...(u.sourceId ? { sourceId: u.sourceId } : {}) });
+    const screenOf = (u: { title: string; sourceId?: string; order: number }) => ({ title: u.title, ...(u.sourceId ? { sourceId: u.sourceId } : { order: u.order }) });
     let focus: NonNullable<ScanConfig['focus']>;
     if (req.body?.unfinished) {
       const left = qa.currentExecutions(prior.id).filter((e) => e.scope === 'functional' && e.unitId && units.has(e.unitId) && isUnfinished(e));
@@ -427,14 +434,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
     if (prior.config.target.kind === 'package') {
       if (!opts.packages) return reply.code(409).send({ error: 'Uploaded courses cannot be scanned in this setup.' });
-      const out = await retestPackageRun({ store, policy, packagesDir: opts.packages.dir, packagePort: opts.packages.port }, prior, focus);
+      const out = await retestPackageRun({ store, policy, packagesDir: opts.packages.dir, packagePort: opts.packages.port }, { ...prior, config: base }, focus);
       if (out && 'error' in out) return reply.code(out.code).send({ error: out.error });
       if (out) return reply.code(201).send(out.run);
     }
     const url = store.getRunTargetUrl(prior.id)!;
     const decision = await policy.validateTarget(url, prior.config.scope);
     if (!decision.ok) return reply.code(422).send({ error: decision.detail, reason: decision.reason, ruleId: 'NET-001' });
-    return reply.code(201).send(store.createRun(focusConfig(prior.config, focus), url, prior.id));
+    return reply.code(201).send(store.createRun(focusConfig(base, focus), url, prior.id));
   });
 
   app.get<{ Params: { id: string } }>('/api/findings/:id', async (req, reply) => {
@@ -479,4 +486,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 /** A browser test a stopped scan did not finish: still waiting or running, stopped by an error, or skipped for lack of time. */
 function isUnfinished(e: { status: string; reason?: string }): boolean {
   return e.status === 'pending' || e.status === 'running' || e.status === 'error' || (e.status === 'skipped' && /ran out of time|time limit|stopped/i.test(e.reason ?? ''));
+}
+
+/** The settings of the full scan behind a run: its own for a full scan, the nearest full scan up the chain for a targeted rerun. */
+function fullScanConfig(store: { getRun(id: string): { config: ScanConfig; retestOfRunId?: string } | undefined }, run: { config: ScanConfig; retestOfRunId?: string }): ScanConfig | undefined {
+  let cur: { config: ScanConfig; retestOfRunId?: string } | undefined = run;
+  for (let i = 0; cur && i < 50; i++) {
+    if (!cur.config.focus) return { ...run.config, engines: cur.config.engines, qaProfile: cur.config.qaProfile, focus: undefined };
+    cur = cur.retestOfRunId ? store.getRun(cur.retestOfRunId) : undefined;
+  }
+  return undefined;
 }

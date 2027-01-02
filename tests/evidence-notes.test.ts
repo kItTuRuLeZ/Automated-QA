@@ -16,6 +16,7 @@ describe('every failure has evidence, or says why it has none', () => {
   it('a failure with evidence carries no capture note, and other statuses are left alone', () => {
     expect(withEvidenceNote(exec({ evidenceIds: ['ev1'], evidenceNote: 'stale' })).evidenceNote).toBeUndefined();
     expect(withEvidenceNote(exec({ status: 'passed' })).evidenceNote).toBeUndefined();
+    expect(withEvidenceNote(exec({ status: 'error' })).evidenceNote).toBe(NO_EVIDENCE_NOTE);
   });
 
   it('a failed file check says what failed, not just that something did', () => {

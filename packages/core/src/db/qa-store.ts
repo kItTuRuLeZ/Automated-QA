@@ -439,8 +439,8 @@ interface DispositionRow {
 /** The text saved on a failure that has no evidence and gave no reason why. */
 export const NO_EVIDENCE_NOTE = 'No evidence was captured for this result, and the check that produced it gave no reason.';
 
-/** A failed result always carries evidence, or says why it has none. This is the one place that is enforced, whatever wrote the result. */
+/** A failed result (or one where the runner itself failed) always carries evidence, or says why it has none. This is the one place that is enforced, whatever wrote the result. */
 export function withEvidenceNote(e: TestExecution): TestExecution {
-  if (e.status !== 'failed' || e.evidenceIds.length > 0) return e.evidenceNote && e.evidenceIds.length > 0 ? { ...e, evidenceNote: undefined } : e;
+  if ((e.status !== 'failed' && e.status !== 'error') || e.evidenceIds.length > 0) return e.evidenceNote && e.evidenceIds.length > 0 ? { ...e, evidenceNote: undefined } : e;
   return e.evidenceNote ? e : { ...e, evidenceNote: NO_EVIDENCE_NOTE };
 }

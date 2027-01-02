@@ -224,7 +224,7 @@ export function ProfilesPage() {
       <h1>Client settings</h1>
       <p className="muted">Optional. Client settings hold one client’s brand fonts and colours, terms to flag, link and screen-size preferences, and any rules to switch off. Choose one when you start a scan so the same checks are applied the same way each time.</p>
       <p className="muted">
-        A profile holds one client's own settings. Scans without a profile use neutral settings and run no brand checks. <a href="#/">Back to projects</a>
+        A profile holds one client's own settings. Scans without a profile use neutral settings and run no brand checks. <a href="#/projects">Back to courses</a>
       </p>
       <p>
         <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}>

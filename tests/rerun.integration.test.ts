@@ -102,6 +102,32 @@ describe('rerun one screen', () => {
   });
 });
 
+describe('after a rerun', () => {
+  it('a retest of the rerun checks the whole course again with the full scan\'s settings', async () => {
+    const { run } = await firstScan('forget');
+    const again = await rerun(run.id, { executionId: failedLog06(run.id)!.id });
+    const res = await post(`/api/runs/${again.id}/retest`, {});
+    expect(res.statusCode, res.body).toBe(201);
+    const full = res.json() as ScanRun;
+    expect(full.config.focus).toBeUndefined();
+    expect(full.config.engines.accessibility).toBe(true);
+    expect(full.config.engines.functional).toBe(true);
+    h.store.requestCancel(full.id);
+  });
+
+  it('a rerun item that finds nothing to run is reported as not tested, never as clean', async () => {
+    const { run } = await firstScan('forget');
+    const unit = qa.listUnits(run.id).find((u) => u.id === failedLog06(run.id)!.unitId)!;
+    const cfg = { ...run.config, focus: { label: 'A screen that is gone', items: [{ caseId: 'LOG-06', title: 'No such screen', order: 999 }] } };
+    const r = await h.waitForTerminal(h.store.createRun(cfg, h.store.getRunTargetUrl(run.id)!, run.id).id, 280_000);
+    await h.worker!.idle();
+    expect(unit).toBeDefined();
+    expect(qa.currentExecutions(r.id)).toEqual([]);
+    const fun = h.store.listCheckResults(r.id).filter((c) => c.ruleId === 'FUN-001');
+    expect(fun.some((c) => c.outcome === 'not_tested' && /No such screen/.test(c.reasonDetail ?? ''))).toBe(true);
+  });
+});
+
 describe('finish what a stopped scan left unfinished', () => {
   it('runs only the tests the scan did not finish, and refuses when nothing was left', async () => {
     const { run } = await firstScan('');

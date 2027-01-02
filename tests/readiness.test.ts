@@ -23,6 +23,10 @@ describe('readiness score and sign-off verdict', () => {
     expect(readiness({ status: 'completed', fix: { ...none, medium: 5 }, toCheck: 0, gaps: 0 }).score).toBe(75);
   });
 
+  it('a rerun of one test or one screen is never scored as the whole course', () => {
+    expect(readiness({ status: 'completed', fix: none, toCheck: 0, gaps: 0, partOnly: true })).toEqual({ signOff: 'part_only', label: 'Part of the course only' });
+  });
+
   it('is never below 0, and a failed or cancelled scan has no score', () => {
     expect(readiness({ status: 'completed', fix: { ...none, critical: 9 }, toCheck: 0, gaps: 0 }).score).toBe(0);
     expect(readiness({ status: 'failed', fix: none, toCheck: 0, gaps: 0 }).score).toBeUndefined();

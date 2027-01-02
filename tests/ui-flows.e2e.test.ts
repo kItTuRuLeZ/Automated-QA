@@ -155,8 +155,10 @@ describe('one-page start (Phase 05)', () => {
     await visible(page.getByText('My course.zip'));
     await page.getByRole('button', { name: 'Start scan' }).click();
     await visible(page.getByRole('alert').getByText(/trust this course/));
+    // More options opens the new-course form, which leads to the step-by-step set-up (choose checks, then start).
     await page.getByRole('link', { name: 'More options' }).click();
-    await page.waitForURL(/#\/projects$/);
+    await page.waitForURL(/#\/projects\?new=1$/);
+    await visible(page.getByLabel('Project Name'));
     await page.context().close();
   });
 });

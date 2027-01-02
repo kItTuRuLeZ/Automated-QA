@@ -102,7 +102,7 @@ export function SinceLastVersion({ runId, baselineRunId }: { runId: string; base
  * The review actions: download the report, compare, retest this version, and (for an uploaded course) scan a revised
  * ZIP as the next version. Every control is a real button or link, so it works by keyboard and wraps at narrow widths.
  */
-export function RunActions({ runId, projectId, packageId, canRetest }: { runId: string; projectId: string; packageId?: string; canRetest: boolean }) {
+export function RunActions({ runId, projectId, packageId, canRetest, canFinish }: { runId: string; projectId: string; packageId?: string; canRetest: boolean; canFinish?: boolean }) {
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const [file, setFile] = useState<File>();
@@ -112,6 +112,18 @@ export function RunActions({ runId, projectId, packageId, canRetest }: { runId: 
   const [uploaded, setUploaded] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
 
+  // A scan that stopped part-way: run only the browser tests it did not finish.
+  const finish = async () => {
+    setBusy('finish');
+    setError(undefined);
+    try {
+      const next = await api.rerun(runId, { unfinished: true });
+      window.location.hash = `#/runs/${next.id}`;
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(undefined);
+    }
+  };
   const retest = async () => {
     setBusy('retest');
     setError(undefined);
@@ -148,6 +160,11 @@ export function RunActions({ runId, projectId, packageId, canRetest }: { runId: 
       {canRetest && (
         <button type="button" className="btn" disabled={Boolean(busy)} onClick={retest}>
           {busy === 'retest' ? 'Starting…' : 'Retest this version'}
+        </button>
+      )}
+      {canFinish && (
+        <button type="button" className="btn" disabled={Boolean(busy)} onClick={finish}>
+          {busy === 'finish' ? 'Starting…' : 'Finish the unfinished tests'}
         </button>
       )}
       {packageId && canRetest && (

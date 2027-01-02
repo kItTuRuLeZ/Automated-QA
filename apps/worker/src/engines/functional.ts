@@ -144,7 +144,9 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
   // A targeted rerun runs only what it was asked to; everything else is left out, not reported.
   const focus = run.config.focus;
   const inFocus = (def: TestDefinition, unit: ContentUnit) =>
-    !focus || focus.items.some((s) => (!s.caseId || s.caseId === def.id) && (s.sourceId && unit.sourceId ? s.sourceId === unit.sourceId : s.title === unit.title));
+    !focus || focus.items.some((s) => (!s.caseId || s.caseId === def.id) && sameScreen(s, unit));
+  const sameScreen = (s: { title: string; sourceId?: string; order?: number }, unit: ContentUnit) =>
+    s.sourceId && unit.sourceId ? s.sourceId === unit.sourceId : s.title === unit.title && (s.order === undefined || s.order === unit.order);
   const addPlan = (def: TestDefinition, unit: ContentUnit, stateId: string, extra: { instance?: InteractionInstance; rule?: BehaviorRule }) => {
     const e = qa.insertExecution({
       runId: run.id,
@@ -168,6 +170,7 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
     return e.id;
   };
 
+  // Filled in after planning: a rerun item that matched nothing is reported as not tested.
   // A control the player draws on every screen (a Resources tab, a menu) is the same control each time. It is tested once, on the
   // first screen that shows it, and the other screens carry that test's real outcome once it has run. Lesson content is never shared.
   const sharedControls = new Map<string, { title: string; executionId: string }>();
@@ -273,6 +276,15 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
   }
   qa.recount(run.id);
 
+  // A rerun item that matched nothing (the screen was not reached, or the test did not apply there) is reported, so a rerun
+  // that ran nothing can never look clean.
+  if (focus) {
+    const missed = focus.items.filter((s) => !planned.some((p) => (!s.caseId || s.caseId === p.def.id) && sameScreen(s, p.unit)));
+    for (const s of missed) {
+      checks.push(check('FUN-001' as never, 'not_tested', 0, [], { reason: 'state_unreachable', reasonDetail: `The rerun could not run ${s.caseId ?? 'the tests'} on "${s.title}": ${units.some((u) => sameScreen(s, u)) ? 'the test did not apply to that screen this time' : 'that screen was not reached this time'}.` }));
+    }
+  }
+
   // ---- run, one unit at a time, each test at a clean copy of its screen ----
   const byUnit = new Map<string, Planned[]>();
   for (const p of planned) byUnit.set(p.unit.id, [...(byUnit.get(p.unit.id) ?? []), p]);
@@ -361,6 +373,8 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
   let keepTrace = false;
   let tracing = false;
   let captureNote: string | undefined;
+  let attemptNote: string | undefined;
+  let crashed = false;
   let context: BrowserContext | undefined;
   // Quiz checks open their own fresh screens, so this page would only show an untouched screen: it is not opened at all.
   const ownScreens = Boolean(p.def.body.requiredCapability?.startsWith('assess_'));
@@ -385,7 +399,7 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
       const lastAttempt = outcome.attempts?.[outcome.attempts.length - 1];
       if (lastAttempt) {
         shot = lastAttempt.evidenceIds[0] as EvidenceId | undefined;
-        if (!shot) captureNote = lastAttempt.evidenceNote;
+        if (!shot) attemptNote = lastAttempt.evidenceNote;
       } else if (outcome.status !== 'skipped' && outcome.status !== 'not_applicable') {
         const c = await capture(page, input, state, `${p.def.id}: ${p.def.title}, after the last action`, tracer);
         shot = c.id;
@@ -396,6 +410,7 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
   } catch (err) {
     if (input.signal.aborted) throw err;
     keepTrace = true;
+    crashed = true;
     outcome = { status: 'error', reason: `The test runner failed: ${truncate((err as Error).message, 200)}. This is not a confirmed defect in the course.`, actual: 'No result.' };
   } finally {
     if (context && tracing) traceId = await stopTrace(context, input, state, keepTrace, `${p.def.id}: ${p.def.title}`, tracer);
@@ -415,7 +430,7 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
     actual: outcome.actual,
     trace: tracer.steps,
     evidenceIds,
-    evidenceNote: evidenceIds.length ? undefined : outcome.evidenceNote ?? (captureNote ? `The screenshot could not be taken: ${captureNote}` : undefined),
+    evidenceNote: evidenceIds.length ? undefined : outcome.evidenceNote ?? attemptNote ?? (captureNote ? `The screenshot could not be taken: ${captureNote}` : crashed ? 'The test runner failed before a screenshot could be taken. The trace records what was done up to then.' : undefined),
     attempts: outcome.attempts,
     finishedAt: nowIso(),
   })!;
@@ -1317,7 +1332,7 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
   try {
     for (const [idx, sc] of scenarios.entries()) {
       const from = t.steps.length;
-      if (Date.now() > input.deadline) return OUT_OF_TIME;
+      if (Date.now() > input.deadline) return { ...OUT_OF_TIME, attempts };
       // Each scenario starts as the rule's reset policy says. The first one uses the page that was already opened.
       // With "reload" or "none", what the last scenario did may still count, so the screen is not known to be clean.
       const dirty = idx > 0 && rule.resetPolicy !== 'fresh_context';

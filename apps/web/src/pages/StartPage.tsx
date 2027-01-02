@@ -14,6 +14,8 @@ export function StartPage() {
   const [url, setUrl] = useState('');
   const [learner, setLearner] = useState(true);
   const [trusted, setTrusted] = useState(false);
+  // A ZIP with the same name as a course scanned before: is it a new version of that course? The reader decides.
+  const [sameCourse, setSameCourse] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
@@ -23,6 +25,8 @@ export function StartPage() {
     setError(undefined);
     if (f && !/\.zip$/i.test(f.name)) return setError('That file is not a ZIP. Export the course as a SCORM or HTML5 .zip file and drop that in.');
     setFile(f);
+    setTrusted(false);
+    setSameCourse(true);
     if (f) setUrl('');
   };
   const onDrop = (e: DragEvent) => {
@@ -34,16 +38,24 @@ export function StartPage() {
   const list = projects.data ?? [];
   const engines = learner ? { explore: true, accessibility: true, layout: true, functional: true, qaProfile: 'functional' as const } : { explore: true, accessibility: true, layout: true, functional: false, qaProfile: 'quick' as const };
 
-  const projectFor = async (name: string, courseUrl?: string): Promise<ProjectListItem | { id: string; lastRun?: undefined }> => {
-    const same = list.find((p) => (courseUrl ? p.courseUrl === courseUrl : !p.courseUrl && p.name === name));
-    return same ?? (await api.createProject({ name, ...(courseUrl ? { courseUrl } : {}) }));
+  const zipName = (f: File) => f.name.replace(/\.zip$/i, '').trim() || 'Course';
+  const earlierZip = file ? list.find((p) => !p.courseUrl && p.name === zipName(file)) : undefined;
+  const projectFor = async (name: string, courseUrl?: string, reuse = true): Promise<ProjectListItem | { id: string; lastRun?: undefined }> => {
+    const same = reuse ? list.find((p) => (courseUrl ? p.courseUrl === courseUrl : !p.courseUrl && p.name === name)) : undefined;
+    const taken = new Set(list.map((p) => p.name));
+    let unique = name;
+    for (let n = 2; !reuse && taken.has(unique); n++) unique = `${name} (${n})`;
+    return same ?? (await api.createProject({ name: unique, ...(courseUrl ? { courseUrl } : {}) }));
   };
+  /** The last full scan of a course: a rerun of one test or one screen is never the one compared with or repeated. */
+  const lastFull = async (projectId: string, packageId?: string) =>
+    (await api.listRuns(projectId).catch(() => [])).find((r) => !r.config.focus && (r.status === 'completed' || r.status === 'partial') && (!packageId || (r.config.target.kind === 'package' && r.config.target.packageId === packageId)));
 
   const startLink = async () => {
     const address = url.trim();
     const project = await projectFor(courseNameFromUrl(address), address);
     // Scanned before with the same setting: scan it again as the next version, so the report can say what changed.
-    const last = project.lastRun && (project.lastRun.status === 'completed' || project.lastRun.status === 'partial') ? await api.getRun(project.lastRun.id).catch(() => undefined) : undefined;
+    const last = project.lastRun ? await lastFull(project.id) : undefined;
     const sameSetting = last && Boolean(last.config.engines.functional) === learner;
     const run = sameSetting ? await api.retestRun(last.id) : await api.createScan(project.id, { url: address, ...engines });
     window.location.hash = `#/runs/${run.id}`;
@@ -51,15 +63,24 @@ export function StartPage() {
 
   const startZip = async (f: File) => {
     if (limits.data && f.size > limits.data.maxUploadBytes) throw new ApiError(`This file is ${mb(f.size)}. The largest ZIP accepted is ${mb(limits.data.maxUploadBytes)}.`, 413);
-    const project = await projectFor(f.name.replace(/\.zip$/i, '').trim() || 'Course');
-    const earlier = (await api.listPackages(project.id).catch(() => [] as PackageView[])).sort((a, b) => (b.version ?? 0) - (a.version ?? 0) || b.createdAt.localeCompare(a.createdAt))[0];
+    const project = await projectFor(zipName(f), undefined, sameCourse);
+    const earlier = sameCourse ? (await api.listPackages(project.id).catch(() => [] as PackageView[])).sort((a, b) => (b.version ?? 0) - (a.version ?? 0) || b.createdAt.localeCompare(a.createdAt))[0] : undefined;
     setBusy('Uploading the course…');
     const pkg = await api.uploadPackage(project.id, f, earlier?.id);
-    // The previous version's last finished scan, so this one is compared with it.
-    const runs = earlier ? await api.listRuns(project.id).catch(() => []) : [];
-    const baseline = runs.find((r) => r.config.target.kind === 'package' && r.config.target.packageId === earlier?.id && (r.status === 'completed' || r.status === 'partial'));
+    // The previous version's last full scan, so this one is compared with it.
+    const baseline = earlier ? await lastFull(project.id, earlier.id) : undefined;
     setBusy('Starting the scan…');
-    const res = await api.scanPackage(pkg.id, { acknowledgeLocalExecution: true, ...(baseline ? { baselineRunId: baseline.id } : { launch: 'all' as const }), ...engines });
+    let res: Awaited<ReturnType<typeof api.scanPackage>>;
+    try {
+      res = await api.scanPackage(pkg.id, { acknowledgeLocalExecution: true, ...(baseline ? { baselineRunId: baseline.id } : { launch: 'all' as const }), ...engines });
+    } catch (err) {
+      // The lesson scanned before is not in this version: the upload is kept, and its page asks which lesson to scan.
+      if (err instanceof ApiError && err.status === 409) {
+        window.location.hash = `#/packages/${pkg.id}`;
+        return;
+      }
+      throw err;
+    }
     window.location.hash = res.runs.length === 1 ? `#/runs/${res.runs[0]!.id}` : `#/projects/${project.id}/batch?runs=${res.runs.map((r) => r.id).join(',')}${res.notScanned.length ? `&skipped=${encodeURIComponent(JSON.stringify(res.notScanned))}` : ''}`;
   };
 
@@ -139,6 +160,15 @@ export function StartPage() {
           </span>
         </label>
 
+        {file && earlierZip && (
+          <label className="start-trust">
+            <input type="checkbox" checked={sameCourse} onChange={(e) => setSameCourse(e.target.checked)} />
+            <span>
+              This is a new version of <strong>{earlierZip.name}</strong>, scanned before. The report will say what was fixed since then. Untick this if it is a different course.
+            </span>
+          </label>
+        )}
+
         {file && (
           <label className="start-trust">
             <input type="checkbox" checked={trusted} onChange={(e) => setTrusted(e.target.checked)} />
@@ -156,7 +186,7 @@ export function StartPage() {
           <button type="submit" className="btn btn-primary btn-large" disabled={Boolean(busy)}>
             {busy ?? 'Start scan'}
           </button>
-          <a href="#/projects" className="start-more">
+          <a href="#/projects?new=1" className="start-more">
             More options
           </a>
         </div>

@@ -14,7 +14,8 @@ export function ProjectsPage() {
     (list) => list.some((p) => p.lastRun?.status === 'running' || p.lastRun?.status === 'queued')
   );
 
-  const [showForm, setShowForm] = useState(false);
+  // "More options" on the start page opens the new-course form straight away: it leads to the step-by-step set-up.
+  const [showForm, setShowForm] = useState(() => /[?&]new=1\b/.test(window.location.hash));
   const [showQuickScan, setShowQuickScan] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(() => {

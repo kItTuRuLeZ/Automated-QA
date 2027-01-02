@@ -45,7 +45,8 @@ const statusOf = (c: ReturnType<typeof compareRuns>, fp: string) => c!.findings.
 const FP = (n: number) => String(n).repeat(64).slice(0, 64);
 
 describe('comparing two scans of a course', () => {
-  const before = () => run({ findings: [{ fp: FP(1), rule: 'FUN-001', key: 'tab-a', family: 'tab-a-family' }, { fp: FP(2), rule: 'FUN-001', key: 'tab-b', screen: 2 }, { fp: FP(3), rule: 'RUN-005' }] });
+  // RUN-002 passed in the earlier scan, so a RUN-002 finding later is new; a check the earlier scan never ran cannot be (Phase 05).
+  const before = () => run({ findings: [{ fp: FP(1), rule: 'FUN-001', key: 'tab-a', family: 'tab-a-family' }, { fp: FP(2), rule: 'FUN-001', key: 'tab-b', screen: 2 }, { fp: FP(3), rule: 'RUN-005' }], passed: [{ rule: 'RUN-002' }] });
 
   it('sorts findings into new, still there, resolved and not retested, and says why', () => {
     const b = before();
@@ -101,11 +102,13 @@ describe('comparing two scans of a course', () => {
   });
 
   it('a finding is new only where the earlier scan also looked', () => {
-    const b = run({ second: 'none' });
-    const a = run({ findings: [{ fp: FP(6), rule: 'RUN-002' }, { fp: FP(7), rule: 'RUN-002', screen: 2 }] });
+    const b = run({ second: 'none', passed: [{ rule: 'RUN-002' }] });
+    const a = run({ findings: [{ fp: FP(6), rule: 'RUN-002' }, { fp: FP(7), rule: 'RUN-002', screen: 2 }, { fp: FP(9), rule: 'ACC-001' }] });
     const c = compareRuns(h.store, b.id, a.id)!;
     expect(statusOf(c, FP(6))).toMatchObject({ status: 'new' });
     expect(statusOf(c, FP(7))).toMatchObject({ status: 'not_retested', reason: expect.stringMatching(/did not reach/) });
+    // The earlier scan never ran ACC-001 (for example a targeted rerun with accessibility off): not known to be new.
+    expect(statusOf(c, FP(9))).toMatchObject({ status: 'not_retested', reason: expect.stringMatching(/did not run this check/) });
     const unfinished = run({ status: 'failed' });
     expect(statusOf(compareRuns(h.store, unfinished.id, run({ findings: [{ fp: FP(8), rule: 'RUN-002' }] }).id), FP(8))).toMatchObject({ status: 'not_retested' });
   });

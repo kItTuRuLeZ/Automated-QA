@@ -174,7 +174,7 @@ function ProblemRow({ issue: i, where, reason, blocker }: { issue: Issue; where?
  * list. Things to check by hand are folded into one section, grouped by screen with a one-line reason. What was not
  * checked and how the scan went sit behind sections that open on demand, so the page stays short.
  */
-export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId, baselineRunId, status, statusDetail, explored, recorded, coverage, unitNoun, report: r, onShowTechnical }: { runId: string; projectId: string; packageId?: string; baselineRunId?: string; status: RunStatus; statusDetail?: string; explored: boolean; recorded: boolean; coverage?: CoverageSummary; unitNoun?: { singular: string; plural: string }; report: RunReport; onShowTechnical: () => void; coverageUnavailable?: boolean }) {
+export function SimpleSummary({ focusLabel, coverageUnavailable, runId, projectId, packageId, baselineRunId, status, statusDetail, explored, recorded, coverage, unitNoun, report: r, onShowTechnical }: { runId: string; projectId: string; packageId?: string; baselineRunId?: string; status: RunStatus; statusDetail?: string; explored: boolean; recorded: boolean; coverage?: CoverageSummary; unitNoun?: { singular: string; plural: string }; report: RunReport; onShowTechnical: () => void; coverageUnavailable?: boolean; focusLabel?: string }) {
   const list = actionable(r);
   const fix = list.filter((i) => i.action === 'fix').length;
   const check = list.length - fix;
@@ -196,7 +196,7 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
   const tracking = r.scorm ? `SCORM ${r.scorm.version}` : r.package?.scormVersionDeclared ? `SCORM ${r.package.scormVersionDeclared}` : r.package ? 'None (web package)' : 'Not tested';
   const unitWord = cov.noun.singular.charAt(0).toUpperCase() + cov.noun.singular.slice(1);
   const fixBy = (p: Severity) => fixes.filter((i) => i.priority === p).length;
-  const ready = readiness({ status, fix: { critical: fixBy('critical'), high: fixBy('high'), medium: fixBy('medium'), low: fixBy('low') + fixBy('informational') }, toCheck: checks.length, gaps: missing.length + (explored ? 0 : 1) });
+  const ready = readiness({ status, fix: { critical: fixBy('critical'), high: fixBy('high'), medium: fixBy('medium'), low: fixBy('low') + fixBy('informational') }, toCheck: checks.length, gaps: missing.length + notChecked + (explored ? 0 : 1), partOnly: Boolean(focusLabel) });
   const where = (i: Issue) => (i.lesson ? `${unitWord} ${i.lesson.n} of ${i.lesson.of}: ${i.lesson.title}` : i.source === 'static' ? 'Course files' : i.screens.length ? plainScreenName(r.screens.find((s) => s.label === i.screens[0])?.title ?? '') : '');
   const byScreen = [...new Set(checks.map((i) => where(i) || 'Whole course'))].map((name) => ({ name, items: checks.filter((i) => (where(i) || 'Whole course') === name) }));
 
@@ -210,6 +210,7 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
         </div>
         <div>
           <h2 id="verdict-h">{headline}</h2>
+          {focusLabel && <p className="rerun-note"><strong>This rerun checked only:</strong> {focusLabel}. The rest of the course was not checked again, so it has no readiness score.</p>}
           <p>{v.detail}</p>
           {v.tone === 'bad' && missing.length > 0 && <p className="help">Not covered yet: {missing.join(', ')}.</p>}
           <p className="help">
@@ -221,7 +222,7 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
 
       {baselineRunId && <SinceLastVersion runId={runId} baselineRunId={baselineRunId} />}
 
-      <RunActions runId={runId} projectId={projectId} packageId={packageId} canRetest={canRetest} />
+      <RunActions runId={runId} projectId={projectId} packageId={packageId} canRetest={canRetest} canFinish={status === 'partial' || status === 'cancelled'} />
 
       <section aria-labelledby="fix-h" className="simple-fix">
         <h2 id="fix-h">Fix these {fixes.length > 0 && <span className="muted">· {fixes.length}</span>}</h2>
