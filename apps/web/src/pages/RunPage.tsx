@@ -94,7 +94,7 @@ export function RunPage({ id, tab, query }: { id: string; tab?: string; query: U
     <section aria-labelledby="run-heading">
       <Breadcrumb
         items={[
-          { label: 'Projects', to: '/' },
+          { label: 'Courses', to: '/projects' },
           { label: project.data?.name ?? 'Project', to: `/projects/${r.projectId}` },
           { label: title },
         ]}

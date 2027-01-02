@@ -29,7 +29,7 @@ export function LibraryPage() {
 
   return (
     <section aria-labelledby="lib-h">
-      <Breadcrumb items={[{ label: 'Projects', to: '/' }, { label: 'Test library' }]} />
+      <Breadcrumb items={[{ label: 'Courses', to: '/projects' }, { label: 'Test library' }]} />
       <PageHeader
         title="Test library"
         titleId="lib-h"

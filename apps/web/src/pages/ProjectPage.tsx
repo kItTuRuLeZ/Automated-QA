@@ -29,7 +29,7 @@ export function ProjectPage({ id, tab }: { id: string; tab?: string }) {
 
   return (
     <section aria-labelledby="project-heading">
-      <Breadcrumb items={[{ label: 'Projects', to: '/' }, { label: p.name }]} />
+      <Breadcrumb items={[{ label: 'Courses', to: '/projects' }, { label: p.name }]} />
       <PageHeader
         title={p.name}
         titleId="project-heading"

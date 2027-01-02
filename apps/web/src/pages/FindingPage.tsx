@@ -23,7 +23,7 @@ export function FindingPage({ id }: { id: string }) {
     <section aria-labelledby="finding-heading">
       <Breadcrumb
         items={[
-          { label: 'Projects', to: '/' },
+          { label: 'Courses', to: '/projects' },
           { label: project.data?.name ?? 'Project', to: run.data ? `/projects/${run.data.projectId}` : '/' },
           { label: course, to: `/runs/${f.runId}` },
           { label: issue?.id ?? 'Finding' },

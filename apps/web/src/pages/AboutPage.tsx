@@ -10,7 +10,7 @@ export function HelpPage() {
 
   return (
     <section aria-labelledby="help-heading">
-      <Breadcrumb items={[{ label: 'Projects', to: '/' }, { label: 'Help' }]} />
+      <Breadcrumb items={[{ label: 'Courses', to: '/projects' }, { label: 'Help' }]} />
       <PageHeader title="Help" titleId="help-heading" subtitle="How the app works and whether this computer is ready to scan." />
 
       <div className="card">
@@ -49,6 +49,19 @@ export function HelpPage() {
           <li>Automated accessibility checks find only some problems. A manual review is still needed.</li>
           <li>Results for SCORM packages come from a test harness. They are not LMS results.</li>
         </ul>
+      </div>
+
+      <div className="card" id="readiness">
+        <h2>How the readiness score works</h2>
+        <p>The score is worked out the same way for every scan. It starts at 100.</p>
+        <ul>
+          <li>Each problem that blocks learners (high or critical) takes off 30, each medium problem 5, and each low one 2.</li>
+          <li>Any problem that blocks learners means <strong>Sign-off blocked</strong>, and the score is 49 at most.</li>
+          <li>Any other problem to fix means <strong>Needs fixes</strong>, and the score is 89 at most.</li>
+          <li>With nothing to fix, anything to check by hand, or any part of the course the scan did not reach, means <strong>Check before sign-off</strong>, and the score is 94 at most.</li>
+          <li>Only a scan with nothing to fix, nothing to check and nothing left out scores 95 or more: <strong>Ready for sign-off</strong>.</li>
+        </ul>
+        <p className="help">A high score means the scan found no problems in what it checked. It does not replace a person's review of the course.</p>
       </div>
 
       <h2 id="status-heading">System status</h2>

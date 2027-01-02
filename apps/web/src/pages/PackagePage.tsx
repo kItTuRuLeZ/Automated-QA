@@ -126,7 +126,7 @@ export function PackagePage({ id }: { id: string }) {
 
   return (
     <section aria-labelledby="pkg-heading">
-      <Breadcrumb items={[{ label: 'Projects', to: '/' }, { label: project.data?.name ?? 'Project', to: `/projects/${p.projectId}` }, { label: p.name }]} />
+      <Breadcrumb items={[{ label: 'Courses', to: '/projects' }, { label: project.data?.name ?? 'Project', to: `/projects/${p.projectId}` }, { label: p.name }]} />
       <PageHeader
         title={p.name}
         titleId="pkg-heading"

@@ -180,7 +180,7 @@ export function NewScanPage({ projectId, presetUrl }: { projectId: string; prese
 
   return (
     <section aria-labelledby="scan-heading">
-      <Breadcrumb items={[{ label: 'Projects', to: '/' }, { label: p.name, to: `/projects/${projectId}` }, { label: 'New scan' }]} />
+      <Breadcrumb items={[{ label: 'Courses', to: '/projects' }, { label: p.name, to: `/projects/${projectId}` }, { label: 'New scan' }]} />
       <PageHeader title="Start a new scan" titleId="scan-heading" subtitle={`For ${p.name}`} />
 
       <ol className="steps-bar" aria-label="Scan setup steps">

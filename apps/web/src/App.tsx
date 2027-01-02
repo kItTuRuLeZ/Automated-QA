@@ -1,6 +1,7 @@
 import { BatchPage } from './pages/BatchPage';
 import { useEffect, useRef, useState } from 'react';
 import { HelpPage } from './pages/AboutPage';
+import { StartPage } from './pages/StartPage';
 import { LibraryPage } from './pages/LibraryPage';
 import { FindingPage } from './pages/FindingPage';
 import { NewScanPage } from './pages/NewScanPage';
@@ -33,11 +34,13 @@ function Page({ route }: { route: string }) {
   if (section === 'profiles') return <ProfilesPage />;
   if (section === 'library') return <LibraryPage />;
   if (section === 'findings' && id) return <FindingPage id={id} />;
-  return <ProjectsPage />;
+  if (section === 'projects') return <ProjectsPage />;
+  return <StartPage />;
 }
 
 const NAV = [
-  { to: '/', label: 'Projects', match: (s?: string) => !s || s === 'projects' || s === 'runs' || s === 'findings' || s === 'packages' },
+  { to: '/', label: 'Scan a course', match: (s?: string) => !s },
+  { to: '/projects', label: 'Courses', match: (s?: string) => s === 'projects' || s === 'runs' || s === 'findings' || s === 'packages' },
   { to: '/library', label: 'Test library', match: (s?: string) => s === 'library' },
   { to: '/profiles', label: 'Client settings', match: (s?: string) => s === 'profiles' },
   { to: '/help', label: 'Help', match: (s?: string) => s === 'help' || s === 'about' },

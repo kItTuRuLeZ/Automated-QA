@@ -126,6 +126,41 @@ afterAll(async () => {
   await h?.close();
 });
 
+describe('one-page start (Phase 05)', () => {
+  it('starts a scan from a pasted link and one switch, with no project or checks to choose first', async () => {
+    const page = await newPage();
+    await page.goto(`${origin}/#/`);
+    await visible(page.getByRole('heading', { name: 'Scan a course' }));
+    const learner = page.getByRole('switch', { name: /Play it like a learner/ });
+    expect(await learner.isChecked()).toBe(true);
+    // Nothing given: says what to do, and starts nothing.
+    await page.getByRole('button', { name: 'Start scan' }).click();
+    await visible(page.getByRole('alert'));
+    const posts: string[] = [];
+    page.on('request', (r) => r.method() === 'POST' && /\/scans$|\/retest$/.test(r.url()) && posts.push(r.postData() ?? ''));
+    await page.getByLabel('Link to a published course').fill(`${origin}/one-page-start/`);
+    await page.getByRole('button', { name: 'Start scan' }).click();
+    await page.waitForURL(/#\/runs\//);
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0]!)).toMatchObject({ url: `${origin}/one-page-start/`, functional: true, qaProfile: 'functional' });
+    // The course became its own project, named after its address.
+    expect(h.store.listProjects().some((p) => p.courseUrl === `${origin}/one-page-start/`)).toBe(true);
+    await page.context().close();
+  });
+
+  it('asks for trust before a ZIP runs, and keeps the full set-up one link away', async () => {
+    const page = await newPage();
+    await page.goto(`${origin}/#/`);
+    await page.getByLabel('Course ZIP file').setInputFiles({ name: 'My course.zip', mimeType: 'application/zip', buffer: Buffer.from('PK') });
+    await visible(page.getByText('My course.zip'));
+    await page.getByRole('button', { name: 'Start scan' }).click();
+    await visible(page.getByRole('alert').getByText(/trust this course/));
+    await page.getByRole('link', { name: 'More options' }).click();
+    await page.waitForURL(/#\/projects$/);
+    await page.context().close();
+  });
+});
+
 describe('guided scan setup', () => {
   it('lets a new user queue a scan from the recommended settings without opening Advanced settings, and a double click queues one scan', async () => {
     const page = await newPage();
@@ -211,7 +246,8 @@ describe('guided scan setup', () => {
 describe('results', () => {
   it('opens existing data through the same links, with tabs, course names and a result that is never labelled a pass', async () => {
     const page = await newPage();
-    await page.goto(`${origin}/#/`);
+    // Phase 05: the home page is the one-page start; the courses list moved to #/projects.
+    await page.goto(`${origin}/#/projects`);
     await visible(page.getByRole('link', { name: 'UI flow project' }));
     await visible(page.getByRole('link', { name: /View latest results for UI flow project/ })); // next action for a project with results
     await page.goto(`${origin}/#/runs/${seeded.runId}`);
@@ -239,6 +275,9 @@ describe('results', () => {
     const verdict = page.locator('.simple-verdict h2');
     await visible(verdict);
     expect(await verdict.innerText()).toMatch(/^(Needs fixes|Needs your review|Looks good)( · .+)?$/);
+    // Phase 05: a readiness score out of 100 and a sign-off verdict lead the page.
+    await visible(page.locator('.readiness-score'));
+    expect(await page.locator('.readiness-signoff').innerText()).toMatch(/^(Sign-off blocked|Needs fixes|Check before sign-off|Ready for sign-off|No result)$/);
     // "Fix these" leads; the course facts, how the scan went and tracking open on demand.
     const open = (i: { status: string }) => !['verified', 'accepted_risk', 'false_positive'].includes(i.status);
     const note = (i: { category?: string; technical: { ruleId: string } }) => i.category === 'coverage' || /^COV-|^NET-00[23]$/.test(i.technical.ruleId);

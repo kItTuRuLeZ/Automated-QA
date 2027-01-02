@@ -1,4 +1,4 @@
-import type { RunStatus, Severity } from '@cqa/shared';
+import { type RunStatus, type Severity, readiness } from '@cqa/shared';
 import { api, type RunReport } from '../../api';
 import type { CoverageSummary } from '../../api-qa';
 import { isOpenWork } from '../IssueStatus';
@@ -146,6 +146,8 @@ function ProblemRow({ issue: i, where, reason, blocker }: { issue: Issue; where?
   return (
     <details className="problem-row">
       <summary>
+        {/* The picture of the problem is on the row itself, so a reader sees where it is without opening anything. */}
+        {i.screenshotId && <img className="problem-thumb" src={api.artifactUrl(i.screenshotId)} alt="" loading="lazy" />}
         {blocker && <span className="badge badge-fix">Blocks learners</span>}
         <span className="badge badge-quiet">{SEVERITY_WORD[i.priority]}</span>
         <span className="problem-title">{plainIssue(i.issue)}</span>
@@ -193,20 +195,31 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
   const firstMissed = cov.notReached[0];
   const tracking = r.scorm ? `SCORM ${r.scorm.version}` : r.package?.scormVersionDeclared ? `SCORM ${r.package.scormVersionDeclared}` : r.package ? 'None (web package)' : 'Not tested';
   const unitWord = cov.noun.singular.charAt(0).toUpperCase() + cov.noun.singular.slice(1);
+  const fixBy = (p: Severity) => fixes.filter((i) => i.priority === p).length;
+  const ready = readiness({ status, fix: { critical: fixBy('critical'), high: fixBy('high'), medium: fixBy('medium'), low: fixBy('low') + fixBy('informational') }, toCheck: checks.length, gaps: missing.length + (explored ? 0 : 1) });
   const where = (i: Issue) => (i.lesson ? `${unitWord} ${i.lesson.n} of ${i.lesson.of}: ${i.lesson.title}` : i.source === 'static' ? 'Course files' : i.screens.length ? plainScreenName(r.screens.find((s) => s.label === i.screens[0])?.title ?? '') : '');
   const byScreen = [...new Set(checks.map((i) => where(i) || 'Whole course'))].map((name) => ({ name, items: checks.filter((i) => (where(i) || 'Whole course') === name) }));
 
   return (
     <div className="simple-results">
       <section className={`simple-verdict verdict-${v.tone}`} aria-labelledby="verdict-h">
-        <span className="verdict-tag">{v.tone === 'bad' ? 'Not ready' : v.tone === 'review' ? 'Review needed' : v.tone === 'good' ? 'No problems found' : 'No result'}</span>
+        <div className={`readiness readiness-${ready.signOff}`} aria-label={ready.score === undefined ? ready.label : `Readiness ${ready.score} out of 100: ${ready.label}`}>
+          <span className="readiness-label">Readiness</span>
+          <span className="readiness-score">{ready.score ?? '–'}<span className="readiness-of">/100</span></span>
+          <span className="readiness-signoff">{ready.label}</span>
+        </div>
         <div>
           <h2 id="verdict-h">{headline}</h2>
           <p>{v.detail}</p>
-          {v.tone === 'bad' && missing.length > 0 && <p className="help">Also not covered yet: {missing.join(', ')}.</p>}
+          {v.tone === 'bad' && missing.length > 0 && <p className="help">Not covered yet: {missing.join(', ')}.</p>}
+          <p className="help">
+            <a href="#/help">How the readiness score works</a>
+          </p>
           {status !== 'completed' && statusDetail && <p className="help">Why: {plainReason(statusDetail)}</p>}
         </div>
       </section>
+
+      {baselineRunId && <SinceLastVersion runId={runId} baselineRunId={baselineRunId} />}
 
       <RunActions runId={runId} projectId={projectId} packageId={packageId} canRetest={canRetest} />
 
@@ -252,7 +265,6 @@ export function SimpleSummary({ coverageUnavailable, runId, projectId, packageId
         </section>
       )}
 
-      {baselineRunId && <SinceLastVersion runId={runId} baselineRunId={baselineRunId} />}
 
       {(notChecked > 0 || checksNotRun > 0) && (
         <section className="card" aria-labelledby="notchecked-h">

@@ -57,7 +57,7 @@ export function BatchPage({ projectId, query }: { projectId: string; query: URLS
   if (!project.data) return <Loading />;
   return (
     <section aria-labelledby="batch-h">
-      <Breadcrumb items={[{ label: 'Projects', to: '/' }, { label: project.data.name, to: `/projects/${projectId}` }, { label: 'Lessons scanned' }]} />
+      <Breadcrumb items={[{ label: 'Courses', to: '/projects' }, { label: project.data.name, to: `/projects/${projectId}` }, { label: 'Lessons scanned' }]} />
       <PageHeader title="Lessons scanned" titleId="batch-h" subtitle={`${runs.length} lesson${runs.length === 1 ? '' : 's'}, each in its own scan. They run one at a time.`} />
       <TableScroll label="Scans in this batch">
         <table className="table">
