@@ -535,7 +535,8 @@ async function runScanInner(deps: WorkerDeps, run: ScanRun, rec: RunRecorder): P
 
     // Mapped cases report what the engines above recorded; everything else with no automation joins the manual queue.
     const quick = !run.config.engines.functional && run.config.qaProfile === 'quick';
-    if (run.config.engines.functional || quick) {
+    // A targeted rerun reports only the tests it was asked to run: no mapped engine results and no manual queue.
+    if ((run.config.engines.functional || quick) && !run.config.focus) {
       const defs = new Map(qa.listDefinitions().map((d) => [d.id, d]));
       const unitOfState = new Map<string, string>();
       for (const s of store.listStates(run.id)) {

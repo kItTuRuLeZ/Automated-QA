@@ -278,12 +278,28 @@ export interface TestExecution {
   /** Ordered trace of what the runner did: entered, acted, observed, asserted. */
   trace: ExecutionTraceStep[];
   evidenceIds: string[];
+  /** Why a result that is not a pass has no evidence: set when a screenshot could not be taken, or when there is no screen to picture. */
+  evidenceNote?: string;
+  /** Each try inside the case (for a behavior rule, each scenario), in order, with its own outcome, trace steps and evidence. */
+  attempts?: ExecutionAttempt[];
   /** "static" results never claim functional behaviour was tested. */
   scope: 'static' | 'functional';
   /** Hashes recorded so a later run on changed content cannot inherit this result. */
   contentHash?: string;
   configHash?: string;
   engineVersion?: string;
+}
+
+export interface ExecutionAttempt {
+  /** What was tried, in plain words. */
+  name: string;
+  status: TestStatus;
+  reason?: string;
+  evidenceIds: string[];
+  evidenceNote?: string;
+  /** The slice of the execution's trace this try produced: steps [traceFrom, traceTo). */
+  traceFrom: number;
+  traceTo: number;
 }
 
 export interface ExecutionTraceStep {

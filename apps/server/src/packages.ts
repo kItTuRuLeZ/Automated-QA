@@ -226,7 +226,7 @@ function sameLaunch(baseline: ScanRun, choices: LaunchChoice[]): LaunchChoice | 
  * Retests an uploaded-package scan: the same upload, lesson and settings, linked to the earlier scan, with the package
  * file checks recorded again like any package scan. Undefined when the scan is not of an upload.
  */
-export async function retestPackageRun(deps: PackageRouteDeps, prior: ScanRun): Promise<{ run: ScanRun } | { error: string; code: number } | undefined> {
+export async function retestPackageRun(deps: PackageRouteDeps, prior: ScanRun, focus?: ScanConfig['focus']): Promise<{ run: ScanRun } | { error: string; code: number } | undefined> {
   const t = prior.config.target;
   if (t.kind !== 'package' || !t.packageId) return undefined;
   const pkg = deps.store.getPackage(t.packageId);
@@ -236,13 +236,14 @@ export async function retestPackageRun(deps: PackageRouteDeps, prior: ScanRun): 
   if (!choice) return { code: 409, error: 'The lesson this scan opened is no longer listed in the package.' };
   const url = launchUrl(deps, pkg.id, choice);
   // Same settings; the fingerprint scheme is the current one, because that is how the new scan's findings are made.
-  const config: ScanConfig = { ...prior.config, target: { ...t, url }, fingerprintScheme: FINGERPRINT_SCHEME };
+  const config: ScanConfig = focusConfig({ ...prior.config, target: { ...t, url }, fingerprintScheme: FINGERPRINT_SCHEME }, focus);
   const decision = await deps.policy.validateTarget(url, config.scope);
   if (!decision.ok) return { code: 422, error: decision.detail };
   const run = deps.store.db.transaction(() => {
     const r = deps.store.createRun(config, url, prior.id);
     const selected = choices.filter((c) => t.batchKeys?.includes(c.key));
-    recordStaticResults(deps, r, pkg, choice.title, selected.length ? selected : [choice], choices);
+    // A targeted rerun is about the chosen tests only: the package file checks are not recorded again.
+    if (!focus) recordStaticResults(deps, r, pkg, choice.title, selected.length ? selected : [choice], choices);
     return r;
   })();
   return { run };
@@ -434,4 +435,11 @@ export function registerPackageRoutes(app: FastifyInstance, deps: PackageRouteDe
     )();
     return reply.code(201).send({ runs, scanned: chosen.map((c) => c.title), notScanned: choices.filter((c) => !chosen.includes(c)).map((c) => c.title) });
   });
+}
+
+/** The settings of a targeted rerun: the walk still runs, to reach the screens, but only the functional tests do; the chosen ones. */
+export function focusConfig(config: ScanConfig, focus: ScanConfig['focus']): ScanConfig {
+  if (!focus) return config;
+  const off = { links: false, media: false, content: false, accessibility: false, keyboard: false, layout: false, performance: false, visualBaseline: false, advisory: false };
+  return { ...config, focus, engines: { ...config.engines, ...off, functional: true } };
 }

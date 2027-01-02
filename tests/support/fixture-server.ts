@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 
@@ -9,6 +9,8 @@ const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css'
 export interface FixtureServer {
   /** Chooses which visual variant /baseline/ serves (v1 blue, v2 red). */
   setBaselineVariant(v: 'v1' | 'v2'): void;
+  /** Defect flags /logic-rerun/ adds to the logic-engine activity (such as "forget"), so a course can be "fixed" between two scans. */
+  setRerunFlags(flags: string): void;
   origin: string;
   port: number;
   /** Second origin (different port) used as an out-of-scope redirect destination. */
@@ -26,6 +28,7 @@ function listen(handler: http.RequestListener, port = 0): Promise<http.Server> {
 export async function startFixtureServer(ports: { port?: number; otherPort?: number } = {}): Promise<FixtureServer> {
   const pending = new Set<http.ServerResponse>();
   let baselineVariant: 'v1' | 'v2' = 'v1';
+  let rerunFlags = '';
   let otherOrigin = '';
   const other = await listen((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Other origin</title><p>Outside scope</p>');
@@ -126,6 +129,10 @@ export async function startFixtureServer(ports: { port?: number; otherPort?: num
       const body = Buffer.concat([png, Buffer.alloc(1_200_000)]);
       return void res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': body.length }).end(body);
     }
+    if (url.pathname === '/logic-rerun/') {
+      const html = readFileSync(path.join(FIXTURES, 'logic-engine', 'index.html'), 'utf8').replace('var q = location.search;', `var q = location.search + ${JSON.stringify(rerunFlags)};`);
+      return void res.writeHead(200, { 'Content-Type': 'text/html' }).end(html);
+    }
     if (url.pathname === '/baseline/') {
       const color = baselineVariant === 'v1' ? '#1f4fbf' : '#b42318';
       return void res
@@ -168,6 +175,9 @@ export async function startFixtureServer(ports: { port?: number; otherPort?: num
   return {
     setBaselineVariant(v) {
       baselineVariant = v;
+    },
+    setRerunFlags(flags) {
+      rerunFlags = flags;
     },
     origin: `http://127.0.0.1:${port}`,
     port,

@@ -226,6 +226,17 @@ export interface ScanConfig {
   configVersion: number;
   /** How this scan's finding fingerprints were made (see FINGERPRINT_SCHEME). Absent on scans made before version 2. */
   fingerprintScheme?: number;
+  /** A targeted rerun: only these test cases, on these screens, are run again. Absent for a full scan. */
+  focus?: RerunFocus;
+}
+
+export interface RerunFocus {
+  /** What was asked for, in plain words, such as "LOG-02 on Topic 3" or "Every test on Topic 3". */
+  label: string;
+  /** Test case IDs to run; empty means every case on the screens below. */
+  caseIds: string[];
+  /** Screens to run them on, matched by the course's own ID when there is one, else by title; empty means every screen. */
+  screens: Array<{ title: string; sourceId?: string }>;
 }
 
 export interface CoverageSummary {

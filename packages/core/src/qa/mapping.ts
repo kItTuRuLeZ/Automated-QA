@@ -73,7 +73,10 @@ export function statusFromChecks(checks: readonly CheckResult[]): { status: Test
   const inconclusive = by('inconclusive');
   const unsupported = by('unsupported');
   const ids = (list: readonly CheckResult[]) => [...new Set(list.map((c) => c.ruleId))].join(', ');
-  if (failed.length) return { status: 'failed', actual: `${failed.length} check${failed.length === 1 ? '' : 's'} failed (${ids(failed)}).` };
+  if (failed.length) {
+    const what = failed.slice(0, 3).map((c) => `${c.ruleId}${c.reasonDetail ? `: ${c.reasonDetail}` : ''}`).join('; ');
+    return { status: 'failed', reason: `${failed.length} recorded check${failed.length === 1 ? '' : 's'} failed: ${what}${failed.length > 3 ? '; and more' : ''}.`, actual: `${failed.length} check${failed.length === 1 ? '' : 's'} failed (${ids(failed)}).` };
+  }
   if (error.length) return { status: 'error', reason: `The engine reported an error (${ids(error)}): ${error[0]!.reasonDetail ?? error[0]!.reason ?? 'no detail'}`, actual: 'No result: the check itself failed to run.' };
   if (notTested.length) return { status: 'blocked', reason: `Not tested (${ids(notTested)}): ${notTested[0]!.reasonDetail ?? notTested[0]!.reason ?? 'no reason recorded'}`, actual: 'No result: the check did not run.' };
   if (inconclusive.length) return { status: 'inconclusive', reason: `The result could not be settled (${ids(inconclusive)}): ${inconclusive[0]!.reasonDetail ?? inconclusive[0]!.reason}`, actual: 'No reliable result: what the check saw does not settle the question.' };
@@ -123,6 +126,8 @@ export function deriveMappedExecutions(input: DeriveInput): Array<Omit<TestExecu
         scope,
         trace,
         evidenceIds: [...new Set(list.flatMap((c) => c.evidenceIds as string[]))].slice(0, 20),
+        // A file check has no screen to picture; the failing checks it lists are its evidence.
+        evidenceNote: r.status === 'failed' && !list.some((c) => c.evidenceIds.length) ? (scope === 'static' ? 'This check reads the course package files, so there is no screen to picture. The failing file checks are listed in the reason.' : `The ${m.engineLabel} recorded this failure without a screenshot. The failing checks are listed in the reason.`) : undefined,
         startedAt: input.now(),
         finishedAt: input.now(),
       });

@@ -224,7 +224,7 @@ export class QaStore {
 
   insertExecution(e: Omit<TestExecution, 'id' | 'attempt'> & { id?: string; attempt?: number }): TestExecution {
     const attempt = e.attempt ?? this.nextAttempt(e.runId, e.definitionId, e.unitId, e.instanceId, e.statePath);
-    const full: TestExecution = { ...e, id: e.id ?? newId<string & { __brand: 'exec' }>(), attempt } as TestExecution;
+    const full: TestExecution = withEvidenceNote({ ...e, id: e.id ?? newId<string & { __brand: 'exec' }>(), attempt } as TestExecution);
     this.db
       .prepare('INSERT INTO test_executions (id, run_id, definition_id, definition_version, external_id, unit_id, instance_id, state_path, attempt, status, scope, data_json, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(full.id, full.runId, full.definitionId, full.definitionVersion, full.externalId ?? null, full.unitId ?? null, full.instanceId ?? null, full.statePath ?? null, full.attempt, full.status, full.scope, JSON.stringify(full), full.startedAt ?? null, full.finishedAt ?? null);
@@ -234,7 +234,7 @@ export class QaStore {
   updateExecution(id: string, patch: Partial<TestExecution>): TestExecution | undefined {
     const cur = this.getExecution(id);
     if (!cur) return undefined;
-    const next = { ...cur, ...patch, id: cur.id, runId: cur.runId, attempt: cur.attempt } as TestExecution;
+    const next = withEvidenceNote({ ...cur, ...patch, id: cur.id, runId: cur.runId, attempt: cur.attempt } as TestExecution);
     this.db.prepare('UPDATE test_executions SET status = ?, scope = ?, data_json = ?, finished_at = ?, unit_id = ?, instance_id = ? WHERE id = ?').run(next.status, next.scope, JSON.stringify(next), next.finishedAt ?? null, next.unitId ?? null, next.instanceId ?? null, id);
     return next;
   }
@@ -434,4 +434,13 @@ interface DispositionRow {
   original_status: string;
   note: string | null;
   created_at: string;
+}
+
+/** The text saved on a failure that has no evidence and gave no reason why. */
+export const NO_EVIDENCE_NOTE = 'No evidence was captured for this result, and the check that produced it gave no reason.';
+
+/** A failed result always carries evidence, or says why it has none. This is the one place that is enforced, whatever wrote the result. */
+export function withEvidenceNote(e: TestExecution): TestExecution {
+  if (e.status !== 'failed' || e.evidenceIds.length > 0) return e.evidenceNote && e.evidenceIds.length > 0 ? { ...e, evidenceNote: undefined } : e;
+  return e.evidenceNote ? e : { ...e, evidenceNote: NO_EVIDENCE_NOTE };
 }

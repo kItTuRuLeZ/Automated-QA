@@ -5,7 +5,7 @@ import { contentRoot, waitForContentRoot } from '../adapters/content-root.js';
 import { parseDragItem, parseMediaItem, performDrag, resolveDragEnd } from '../adapters/drag.js';
 import type { Browser, BrowserContext, ElementHandle, Locator, Page } from 'playwright';
 import { isRuleConfirmed } from '@cqa/shared';
-import type { AssessmentSpec, BehaviorRule, ContentUnit, CourseState, EvidenceId, EvidenceSink, ExecutionTraceStep, InteractionInstance, RuleEvent, RuleItem, ScanRun, TestDefinition, TestExecution, TestStatus } from '@cqa/shared';
+import type { AssessmentSpec, BehaviorRule, ContentUnit, CourseState, EvidenceId, EvidenceSink, ExecutionAttempt, ExecutionTraceStep, InteractionInstance, RuleEvent, RuleItem, ScanRun, TestDefinition, TestExecution, TestStatus } from '@cqa/shared';
 import { type QaStore, effectiveAutomation, isPrimaryUnit, nowIso } from '@cqa/core';
 import { testAssessment } from './assessment.js';
 import { type NewCheck, type NewFinding, assertionKey, wholePhrase } from './helpers.js';
@@ -59,7 +59,7 @@ interface Planned {
   rule?: BehaviorRule;
 }
 
-type Outcome = { status: TestStatus; reason?: string; actual?: string; evidenceId?: EvidenceId; extraEvidence?: EvidenceId[]; reproSteps?: string[] };
+type Outcome = { status: TestStatus; reason?: string; actual?: string; evidenceId?: EvidenceId; extraEvidence?: EvidenceId[]; reproSteps?: string[]; attempts?: ExecutionAttempt[]; evidenceNote?: string };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** A short wait for an in-page action to take effect. Full load waiting is only done after navigating. */
@@ -141,6 +141,12 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
     const d = input.definitions.get(id);
     return d && d.reviewState !== 'retired' && effectiveAutomation(d) !== 'manual' ? d : undefined;
   };
+  // A targeted rerun runs only what it was asked to; everything else is left out, not reported.
+  const focus = run.config.focus;
+  const inFocus = (def: TestDefinition, unit: ContentUnit) =>
+    !focus ||
+    ((focus.caseIds.length === 0 || focus.caseIds.includes(def.id)) &&
+      (focus.screens.length === 0 || focus.screens.some((s) => (s.sourceId && unit.sourceId ? s.sourceId === unit.sourceId : s.title === unit.title))));
   const addPlan = (def: TestDefinition, unit: ContentUnit, stateId: string, extra: { instance?: InteractionInstance; rule?: BehaviorRule }) => {
     const e = qa.insertExecution({
       runId: run.id,
@@ -176,7 +182,7 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
     const room = () => count < MAX_TESTS_PER_UNIT;
     const plan = (id: string, i?: InteractionInstance) => {
       const def = usable(id);
-      if (!def) return;
+      if (!def || !inFocus(def, unit)) return;
       if (!room()) {
         qa.insertExecution({
           runId: run.id,
@@ -253,6 +259,7 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
     const unit = pickUnit(units, rule, baseStateOf);
     const quizIds = rule.assessment ? assessmentCases(rule.assessment) : undefined;
     if (!unit) {
+      if (focus) continue;
       for (const id of quizIds ?? ruleCaseIds(rule)) {
         const def = input.definitions.get(id);
         if (def) qa.insertExecution({ runId: run.id, definitionId: id, definitionVersion: def.version, instanceId: `rule:${rule.id}`, status: 'blocked', reason: `The rule "${rule.title}" names a screen ("${rule.unitMatch || 'the launch page'}") that no browser visit reached, so it could not be tested.`, expected: def.body.expectedResult, expectedSource: rule.expectationSource, trace: [], evidenceIds: [], scope: 'functional', engineVersion: ENGINE_VERSION, startedAt: nowIso(), finishedAt: nowIso() });
@@ -263,7 +270,7 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
     const ids = quizIds ?? ruleCaseIds(rule);
     for (const id of ids) {
       const def = usable(id);
-      if (def) addPlan(def, unit, stateId, { rule });
+      if (def && inFocus(def, unit)) addPlan(def, unit, stateId, { rule });
     }
   }
   qa.recount(run.id);
@@ -355,6 +362,7 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
   let traceId: EvidenceId | undefined;
   let keepTrace = false;
   let tracing = false;
+  let captureNote: string | undefined;
   let context: BrowserContext | undefined;
   // Quiz checks open their own fresh screens, so this page would only show an untouched screen: it is not opened at all.
   const ownScreens = Boolean(p.def.body.requiredCapability?.startsWith('assess_'));
@@ -375,10 +383,17 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
         const root = (await contentRoot(page)) as unknown as Page;
         outcome = await dispatch(p.def.body.requiredCapability?.startsWith('rule_') ? page : root, p, input, navTimeout, tracer);
       }
-      if (outcome.status === 'failed' || outcome.status === 'manual_review_required' || outcome.status === 'passed') {
-        shot = await screenshot(page, input, state, `${p.def.id}: ${p.def.title}`, tracer);
+      // The picture is taken after the last action. A test that moved on to other screens (a rule's later tries) pictured each of them itself.
+      const lastAttempt = outcome.attempts?.[outcome.attempts.length - 1];
+      if (lastAttempt) {
+        shot = lastAttempt.evidenceIds[0] as EvidenceId | undefined;
+        if (!shot) captureNote = lastAttempt.evidenceNote;
+      } else if (outcome.status !== 'skipped' && outcome.status !== 'not_applicable') {
+        const c = await capture(page, input, state, `${p.def.id}: ${p.def.title}, after the last action`, tracer);
+        shot = c.id;
+        captureNote = c.why;
       }
-      keepTrace = outcome.status === 'failed';
+      keepTrace = outcome.status === 'failed' || outcome.status === 'blocked';
     }
   } catch (err) {
     if (input.signal.aborted) throw err;
@@ -402,6 +417,8 @@ async function runOne(input: FunctionalInput, p: Planned, navTimeout: number, pa
     actual: outcome.actual,
     trace: tracer.steps,
     evidenceIds,
+    evidenceNote: evidenceIds.length ? undefined : outcome.evidenceNote ?? (captureNote ? `The screenshot could not be taken: ${captureNote}` : undefined),
+    attempts: outcome.attempts,
     finishedAt: nowIso(),
   })!;
   qa.appendEvent(run.id, 'test_finished', { executionId: p.executionId, caseId: p.def.id, unitId: p.unit.id, status: done.status });
@@ -519,13 +536,20 @@ async function stopTrace(context: BrowserContext, input: FunctionalInput, state:
 }
 
 async function screenshot(page: Page, input: FunctionalInput, state: CourseState | undefined, caption: string, t?: Tracer): Promise<EvidenceId | undefined> {
+  return (await capture(page, input, state, caption, t)).id;
+}
+
+/** Takes and saves a screenshot, or says why it could not. */
+export async function capture(page: Page, input: FunctionalInput, state: CourseState | undefined, caption: string, t?: Tracer): Promise<{ id?: EvidenceId; why?: string }> {
   try {
+    if (page.isClosed()) throw new Error('the page had already closed');
     const bytes = await page.screenshot({ type: 'png', timeout: 8_000 });
     const artifactId = await input.evidence.writeArtifact({ kind: 'screenshot', mime: 'image/png', bytes });
-    return (await input.evidence.addEvidence({ kind: 'screenshot', artifactId, caption, stateId: state?.id, viewportName: input.run.config.viewports[0]?.name, capturedAt: nowIso(), redacted: false })).id;
+    return { id: (await input.evidence.addEvidence({ kind: 'screenshot', artifactId, caption, stateId: state?.id, viewportName: input.run.config.viewports[0]?.name, capturedAt: nowIso(), redacted: false })).id };
   } catch (err) {
-    t?.add('note', `The screenshot could not be saved: ${truncate((err as Error).message, 160)}. No screenshot is linked.`);
-    return undefined;
+    const why = truncate((err as Error).message, 160);
+    t?.add('note', `The screenshot could not be saved: ${why}. No screenshot is linked.`);
+    return { why };
   }
 }
 
@@ -1284,9 +1308,17 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
   }
 
   const done: string[] = [];
+  const attempts: ExecutionAttempt[] = [];
   let screen = first;
+  // Each try is recorded on its own, pictured on its own screen after its last action.
+  const record = async (name: string, r: Outcome, from: number): Promise<Outcome> => {
+    const c = r.status === 'skipped' ? {} : await capture(screen.page, input, findState(input, p.stateId), `${p.def.id}: ${name}, after the last action`, t);
+    attempts.push({ name, status: r.status, reason: r.reason, evidenceIds: c.id ? [c.id] : [], evidenceNote: c.why ? `The screenshot could not be taken: ${c.why}` : undefined, traceFrom: from, traceTo: t.steps.length });
+    return { ...r, attempts };
+  };
   try {
     for (const [idx, sc] of scenarios.entries()) {
+      const from = t.steps.length;
       if (Date.now() > input.deadline) return OUT_OF_TIME;
       // Each scenario starts as the rule's reset policy says. The first one uses the page that was already opened.
       // With "reload" or "none", what the last scenario did may still count, so the screen is not known to be clean.
@@ -1300,10 +1332,10 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
       // With "none" the screen is where the last scenario left it, so its prerequisites are already done.
       if (!(idx > 0 && rule.resetPolicy === 'none')) {
         const pre = await doPrerequisites(screen.page, screen.root, rule, t);
-        if (pre) return pre;
+        if (pre) return record(sc.name, pre, from);
       }
       const obs = await makeObserver(screen.page, screen.root, rule, t);
-      if (!obs.ok) return { status: 'blocked', reason: obs.why };
+      if (!obs.ok) return record(sc.name, { status: 'blocked', reason: obs.why }, from);
       let r = await runScenario(screen.page, screen.root, rule, sc, obs, t, input.deadline);
       if (r.status === 'failed' && dirty) {
         r = { ...r, status: 'blocked', reason: `This try could not start from a clean screen: the rule's reset policy ("${rule.resetPolicy}") keeps what the last try did, so the result cannot be judged. Against the rule as written: ${r.reason ?? 'it failed'}` };
@@ -1312,13 +1344,14 @@ async function testRule(page: Page, p: Planned, cap: string, input: FunctionalIn
         r = { ...r, status: 'blocked', reason: `The working path did not complete the rule either (${r.reason ?? 'it failed'}), so the wrong one cannot be judged. See LOG-01.` };
       }
       done.push(sc.name);
+      r = await record(sc.name, r, from);
       if (r.status !== 'passed') return { ...r, actual: `${r.actual ?? ''} (scenario: ${sc.name}; ${done.length} of ${scenarios.length} run${required.length > MAX_OMISSIONS && cap === 'rule_premature' ? `; sampled: only the first ${MAX_OMISSIONS} of ${required.length} omissions were tried` : ''})`.trim() };
     }
   } finally {
     if (screen !== first) await screen.close();
   }
   const limited = cap === 'rule_premature' && required.length > MAX_OMISSIONS ? ` (Sampled omission coverage: the first ${MAX_OMISSIONS} of ${required.length} omissions were tested).` : '';
-  return { status: 'passed', actual: `${done.length} scenario${done.length === 1 ? '' : 's'} behaved as the rule says: ${done.join('; ')}.${limited}` };
+  return { status: 'passed', attempts, actual: `${done.length} scenario${done.length === 1 ? '' : 's'} behaved as the rule says: ${done.join('; ')}.${limited}` };
 }
 
 /** Uses every item in the list; media is left to play to its end. */

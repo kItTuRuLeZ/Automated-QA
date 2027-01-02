@@ -2,11 +2,11 @@ import { createReadStream, existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { ProfileId, ProjectId } from '@cqa/shared';
-import { buildProjectReport, buildRunReport, compareRuns, recordBaselineFromRun, reportForCourse, runReportAsProject, ProfileInput, newId, profileScanOptions, toClientProfile, validateWorkflowChange, viewportsByName } from '@cqa/core';
+import { buildProjectReport, buildRunReport, compareRuns, recordBaselineFromRun, reportForCourse, runReportAsProject, ProfileInput, QaStore, newId, profileScanOptions, toClientProfile, validateWorkflowChange, viewportsByName } from '@cqa/core';
 import { readFileSync } from 'node:fs';
 import { buildWorkbook } from './export/xlsx.js';
 import { type CapabilityOptions, buildCapabilities, probeBrowserStart } from './capabilities.js';
-import { registerPackageRoutes, retestPackageRun } from './packages.js';
+import { focusConfig, registerPackageRoutes, retestPackageRun } from './packages.js';
 import { registerQaRoutes } from './qa-routes.js';
 import { buildHtmlReport } from './export/html.js';
 import { buildQaTables } from './export/qa-tables.js';
@@ -400,6 +400,32 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const decision = await policy.validateTarget(url, prior.config.scope);
     if (!decision.ok) return reply.code(422).send({ error: decision.detail, reason: decision.reason, ruleId: 'NET-001' });
     return reply.code(201).send(store.createRun(prior.config, url, prior.id));
+  });
+
+  // A targeted rerun: one test on one screen, or every test on one screen, run again as a new scan linked to this one.
+  app.post<{ Params: { id: string }; Body: { executionId?: string; unitId?: string } }>('/api/runs/:id/rerun', async (req, reply) => {
+    const prior = isOpaqueId(req.params.id) ? store.getRun(req.params.id) : undefined;
+    if (!prior) return notFound(reply, 'Scan not found.');
+    if (prior.status !== 'completed' && prior.status !== 'partial') return reply.code(409).send({ error: 'Only a finished scan can be rerun.' });
+    const qa = new QaStore(store.db);
+    const exec = req.body?.executionId && isOpaqueId(req.body.executionId) ? qa.getExecution(req.body.executionId) : undefined;
+    if (req.body?.executionId && (!exec || exec.runId !== prior.id)) return notFound(reply, 'Test result not found in this scan.');
+    const unitId = exec?.unitId ?? req.body?.unitId;
+    const unit = unitId ? qa.listUnits(prior.id).find((u) => u.id === unitId) : undefined;
+    if (!unit) return reply.code(400).send({ error: 'Choose a test result or a screen of this scan to rerun.' });
+    if (exec && exec.scope !== 'functional') return reply.code(400).send({ error: 'Only a test run in the browser can be rerun on its own. Rerun the whole scan for file checks.' });
+    const screen = { title: unit.title, ...(unit.sourceId ? { sourceId: unit.sourceId } : {}) };
+    const focus = exec ? { label: `${exec.definitionId} on ${unit.title}`, caseIds: [exec.definitionId], screens: [screen] } : { label: `Every test on ${unit.title}`, caseIds: [], screens: [screen] };
+    if (prior.config.target.kind === 'package') {
+      if (!opts.packages) return reply.code(409).send({ error: 'Uploaded courses cannot be scanned in this setup.' });
+      const out = await retestPackageRun({ store, policy, packagesDir: opts.packages.dir, packagePort: opts.packages.port }, prior, focus);
+      if (out && 'error' in out) return reply.code(out.code).send({ error: out.error });
+      if (out) return reply.code(201).send(out.run);
+    }
+    const url = store.getRunTargetUrl(prior.id)!;
+    const decision = await policy.validateTarget(url, prior.config.scope);
+    if (!decision.ok) return reply.code(422).send({ error: decision.detail, reason: decision.reason, ruleId: 'NET-001' });
+    return reply.code(201).send(store.createRun(focusConfig(prior.config, focus), url, prior.id));
   });
 
   app.get<{ Params: { id: string } }>('/api/findings/:id', async (req, reply) => {

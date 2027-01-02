@@ -225,3 +225,38 @@ describe('an unapproved or inferred rule never gives a verdict', () => {
     for (const id of ['LOG-01', 'LOG-06', 'LOG-08']) expect(one(id).status, id).toBe('inconclusive');
   });
 });
+
+describe('evidence and attempts (Phase 05)', () => {
+  it('every try of a rule is recorded with its own trace and a screenshot after its last action', async () => {
+    const { one } = await scan('logic-engine', {});
+    const e = one('LOG-02');
+    expect(e.status).toBe('passed');
+    expect(e.attempts!.length).toBeGreaterThan(1);
+    for (const a of e.attempts!) {
+      expect(a.evidenceIds.length, a.name).toBe(1);
+      expect(a.traceTo).toBeGreaterThan(a.traceFrom);
+    }
+    // The execution's own picture is the last try's, taken on the screen where that try ended.
+    expect(e.evidenceIds[0]).toBe(e.attempts![e.attempts!.length - 1]!.evidenceIds[0]);
+  });
+
+  it('a failed rule has a screenshot of the failing try, and its finding links it', async () => {
+    const { one, findings } = await scan('logic-engine', { revisitPolicy: 'keeps_progress' }, '?forget');
+    const e = one('LOG-06');
+    expect(e.status).toBe('failed');
+    expect(e.evidenceIds.length).toBeGreaterThan(0);
+    expect(e.evidenceNote).toBeUndefined();
+    const ev = h.store.getEvidence(e.evidenceIds);
+    expect(ev.some((x) => x.kind === 'screenshot')).toBe(true);
+    expect(findings().every((f) => f.evidenceIds.length > 0)).toBe(true);
+  });
+
+  it('no failed result in these scans is left without evidence or a stated reason', async () => {
+    for (const q of ['?forget', '?twice', '?badreset']) {
+      const { run } = await scan('logic-engine', { resetControl: 'Start over', revisitPolicy: 'keeps_progress' }, q);
+      for (const e of qa.currentExecutions(run.id).filter((x) => x.status === 'failed')) {
+        expect(e.evidenceIds.length > 0 || Boolean(e.evidenceNote), `${q} ${e.definitionId}`).toBe(true);
+      }
+    }
+  });
+});

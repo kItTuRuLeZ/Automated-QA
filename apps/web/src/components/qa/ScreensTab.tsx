@@ -262,7 +262,9 @@ function CourseWide({ runId, rows, error, execId, onSelect }: { runId: string; r
 function ExecutionDetail({ runId, e, onChanged }: { runId: string; e: ExecutionRow; onChanged: () => void }) {
   const [level] = useDetailLevel();
   const simple = level === 'simple';
+  const attemptIds = (e.attempts ?? []).flatMap((a) => a.evidenceIds);
   const evidence = useLoader(() => (e.evidenceIds.length ? qaApi.evidence(runId, e.evidenceIds) : Promise.resolve([])), [runId, e.id, e.evidenceIds.join(',')]);
+  const attemptEvidence = useLoader(() => (attemptIds.length ? qaApi.evidence(runId, attemptIds) : Promise.resolve([])), [runId, e.id, attemptIds.join(',')]);
   const source = { approved_case: 'a reviewer-approved case', specification: 'a specification', extracted_metadata: 'extracted metadata', starter_baseline: 'the starter baseline (not a client requirement)', observed_hypothesis: 'observed behavior that has not been confirmed' }[e.expectedSource ?? 'starter_baseline'];
   return (
     <div className="exec-detail">
@@ -303,6 +305,25 @@ function ExecutionDetail({ runId, e, onChanged }: { runId: string; e: ExecutionR
           </ol>
         </>
       )}
+      {e.attempts && e.attempts.length > 1 && (
+        <>
+          <h4>Each try</h4>
+          <ol className="attempts">
+            {e.attempts.map((a, i) => {
+              const shot = attemptEvidence.data?.find((x) => a.evidenceIds.includes(x.id) && x.artifactId);
+              return (
+                <li key={i}>
+                  <p>
+                    <TestStatusBadge status={a.status} /> {a.name}
+                    {a.reason ? <span className="muted"> · {a.reason}</span> : null}
+                  </p>
+                  {shot ? <ScreenshotViewer src={api.artifactUrl(shot.artifactId!)} alt={`Screen after: ${a.name}`} caption={shot.caption} title={shot.caption} /> : a.evidenceNote ? <p className="muted">{a.evidenceNote}</p> : null}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
       <h4>Evidence</h4>
       {evidence.data && evidence.data.length > 0 ? (
         evidence.data
@@ -322,7 +343,7 @@ function ExecutionDetail({ runId, e, onChanged }: { runId: string; e: ExecutionR
       ) : e.evidenceIds.length ? (
         <p className="muted">{evidence.error ? 'Evidence could not be loaded.' : 'Loading evidence…'}</p>
       ) : (
-        <p className="muted">No screenshot was kept for this result. The ordered trace above is the record of what was done and observed.</p>
+        <p className="muted">{e.evidenceNote ?? 'No screenshot was kept for this result.'} The ordered trace above is the record of what was done and observed.</p>
       )}
       <h4>Decision about this result</h4>
       <DecisionForm runId={runId} targetKind="execution" targetId={e.id} existing={e.decisions ?? []} onSaved={onChanged} />
