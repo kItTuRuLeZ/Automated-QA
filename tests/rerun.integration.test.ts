@@ -59,7 +59,7 @@ describe('rerun one failed test', () => {
     expect(e, 'LOG-06 should fail on a course that forgets progress').toBeDefined();
     const again = await rerun(run.id, { executionId: e!.id });
     expect(again.retestOfRunId).toBe(run.id);
-    expect(again.config.focus?.caseIds).toEqual(['LOG-06']);
+    expect(again.config.focus?.items.map((i) => i.caseId)).toEqual(['LOG-06']);
     const ids = new Set(qa.currentExecutions(again.id).map((x) => x.definitionId));
     expect([...ids]).toEqual(['LOG-06']);
     const cmp = compareRuns(h.store, run.id, again.id)!;
@@ -87,7 +87,7 @@ describe('rerun one screen', () => {
     const { run } = await firstScan('forget');
     const unitId = failedLog06(run.id)!.unitId!;
     const again = await rerun(run.id, { unitId });
-    expect(again.config.focus?.caseIds).toEqual([]);
+    expect(again.config.focus?.items.map((i) => i.caseId)).toEqual([undefined]);
     const execs = qa.currentExecutions(again.id);
     expect(execs.length).toBeGreaterThan(3);
     expect(execs.every((x) => x.scope === 'functional')).toBe(true);
@@ -99,5 +99,20 @@ describe('rerun one screen', () => {
     const other = await firstScan('forget');
     expect((await post(`/api/runs/${run.id}/rerun`, { executionId: failedLog06(other.run.id)!.id })).statusCode).toBe(404);
     expect((await post(`/api/runs/${run.id}/rerun`, {})).statusCode).toBe(400);
+  });
+});
+
+describe('finish what a stopped scan left unfinished', () => {
+  it('runs only the tests the scan did not finish, and refuses when nothing was left', async () => {
+    const { run } = await firstScan('');
+    expect((await post(`/api/runs/${run.id}/rerun`, { unfinished: true })).statusCode).toBe(400);
+    // As a worker that stopped mid-test leaves it: the test that was running becomes an error.
+    const e = qa.currentExecutions(run.id).find((x) => x.definitionId === 'LOG-03')!;
+    qa.updateExecution(e.id, { status: 'error', reason: 'The worker stopped before this scan finished.' });
+    const again = await rerun(run.id, { unfinished: true });
+    expect(again.config.focus?.label).toMatch(/did not finish/);
+    const execs = qa.currentExecutions(again.id);
+    expect([...new Set(execs.map((x) => x.definitionId))]).toEqual(['LOG-03']);
+    expect(execs[0]!.status).toBe('passed');
   });
 });

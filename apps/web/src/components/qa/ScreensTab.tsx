@@ -156,6 +156,7 @@ function UnitView({ runId, unitId, execId, onSelect, onChanged, noun }: { runId:
           ))}
         </ul>
         {d.result.scope === 'static' && <Alert tone="warn" title="Static checks only.">Functional behavior was not tested on this {noun.singular}.</Alert>}
+        {d.executions.some((e) => e.scope === 'functional') && <RerunButton runId={runId} target={{ unitId }} label={`Rerun this ${noun.singular}`} hint={`Runs every browser test on this ${noun.singular} again, as a new scan. This scan is kept as it is.`} />}
       </header>
 
       <section aria-labelledby="f-h" className="block-gap">
@@ -345,6 +346,9 @@ function ExecutionDetail({ runId, e, onChanged }: { runId: string; e: ExecutionR
       ) : (
         <p className="muted">{e.evidenceNote ?? 'No screenshot was kept for this result.'} The ordered trace above is the record of what was done and observed.</p>
       )}
+      {e.scope === 'functional' && (e.status === 'failed' || e.status === 'blocked' || e.status === 'error' || e.status === 'inconclusive') && (
+        <RerunButton runId={runId} target={{ executionId: e.id }} label="Rerun this test" hint="Runs only this test again, as a new scan, and then says whether it is fixed. This scan is kept as it is." />
+      )}
       <h4>Decision about this result</h4>
       <DecisionForm runId={runId} targetKind="execution" targetId={e.id} existing={e.decisions ?? []} onSaved={onChanged} />
     </div>
@@ -442,3 +446,29 @@ function DecisionForm({ runId, targetKind, targetId, existing, onSaved }: { runI
 }
 
 export type { UnitDetail };
+
+/** Starts a targeted rerun and opens the new scan. */
+function RerunButton({ runId, target, label, hint }: { runId: string; target: { executionId: string } | { unitId: string }; label: string; hint: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const go = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const next = await api.rerun(runId, target);
+      window.location.hash = `#/runs/${next.id}`;
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <p className="rerun">
+      <button type="button" className="btn btn-small" onClick={go} disabled={busy}>
+        {busy ? 'Starting…' : label}
+      </button>{' '}
+      <span className="muted small">{hint}</span>
+      {error ? <span role="alert" className="error-text"> {error}</span> : null}
+    </p>
+  );
+}

@@ -203,6 +203,8 @@ export const api = {
   setWorkflow: (findingId: string, input: { status?: string; assignee?: string | null; reason?: string | null }) => request<Finding>('PATCH', `/api/findings/${encodeURIComponent(findingId)}/workflow`, input),
   findingHistory: (findingId: string) => request<Array<{ at: string; actor: string; from: string; to: string; assignee?: string; reason?: string }>>('GET', `/api/findings/${encodeURIComponent(findingId)}/history`),
   retestRun: (runId: string) => request<ScanRun>('POST', `/api/runs/${encodeURIComponent(runId)}/retest`, {}),
+  /** Runs one test result, or every test on one screen, again as a new scan linked to this one. */
+  rerun: (runId: string, target: { executionId: string } | { unitId: string }) => request<ScanRun>('POST', `/api/runs/${encodeURIComponent(runId)}/rerun`, target),
   compareRuns: (runId: string, withId: string) => request<RunComparisonView>('GET', `/api/runs/${encodeURIComponent(runId)}/compare?with=${encodeURIComponent(withId)}`),
   runReport: (runId: string) => request<RunReport>('GET', `/api/runs/${encodeURIComponent(runId)}/report`),
   listActions: (runId: string) => request<TraversalAction[]>('GET', `/api/runs/${encodeURIComponent(runId)}/actions`),

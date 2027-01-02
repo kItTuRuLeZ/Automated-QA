@@ -1,7 +1,7 @@
 import { createReadStream, existsSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import type { ProfileId, ProjectId } from '@cqa/shared';
+import type { ProfileId, ProjectId, ScanConfig } from '@cqa/shared';
 import { buildProjectReport, buildRunReport, compareRuns, recordBaselineFromRun, reportForCourse, runReportAsProject, ProfileInput, QaStore, newId, profileScanOptions, toClientProfile, validateWorkflowChange, viewportsByName } from '@cqa/core';
 import { readFileSync } from 'node:fs';
 import { buildWorkbook } from './export/xlsx.js';
@@ -403,19 +403,28 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   // A targeted rerun: one test on one screen, or every test on one screen, run again as a new scan linked to this one.
-  app.post<{ Params: { id: string }; Body: { executionId?: string; unitId?: string } }>('/api/runs/:id/rerun', async (req, reply) => {
+  // With "unfinished", it runs the browser tests a stopped scan left unfinished, and nothing it already finished.
+  app.post<{ Params: { id: string }; Body: { executionId?: string; unitId?: string; unfinished?: boolean } }>('/api/runs/:id/rerun', async (req, reply) => {
     const prior = isOpaqueId(req.params.id) ? store.getRun(req.params.id) : undefined;
     if (!prior) return notFound(reply, 'Scan not found.');
     if (prior.status !== 'completed' && prior.status !== 'partial') return reply.code(409).send({ error: 'Only a finished scan can be rerun.' });
     const qa = new QaStore(store.db);
-    const exec = req.body?.executionId && isOpaqueId(req.body.executionId) ? qa.getExecution(req.body.executionId) : undefined;
-    if (req.body?.executionId && (!exec || exec.runId !== prior.id)) return notFound(reply, 'Test result not found in this scan.');
-    const unitId = exec?.unitId ?? req.body?.unitId;
-    const unit = unitId ? qa.listUnits(prior.id).find((u) => u.id === unitId) : undefined;
-    if (!unit) return reply.code(400).send({ error: 'Choose a test result or a screen of this scan to rerun.' });
-    if (exec && exec.scope !== 'functional') return reply.code(400).send({ error: 'Only a test run in the browser can be rerun on its own. Rerun the whole scan for file checks.' });
-    const screen = { title: unit.title, ...(unit.sourceId ? { sourceId: unit.sourceId } : {}) };
-    const focus = exec ? { label: `${exec.definitionId} on ${unit.title}`, caseIds: [exec.definitionId], screens: [screen] } : { label: `Every test on ${unit.title}`, caseIds: [], screens: [screen] };
+    const units = new Map(qa.listUnits(prior.id).map((u) => [u.id, u]));
+    const screenOf = (u: { title: string; sourceId?: string }) => ({ title: u.title, ...(u.sourceId ? { sourceId: u.sourceId } : {}) });
+    let focus: NonNullable<ScanConfig['focus']>;
+    if (req.body?.unfinished) {
+      const left = qa.currentExecutions(prior.id).filter((e) => e.scope === 'functional' && e.unitId && units.has(e.unitId) && isUnfinished(e));
+      if (!left.length) return reply.code(400).send({ error: 'This scan left no browser test unfinished. To check everything again, retest the whole scan.' });
+      const items = [...new Map(left.map((e) => [`${e.definitionId}|${e.unitId}`, { caseId: e.definitionId, ...screenOf(units.get(e.unitId!)!) }])).values()];
+      focus = { label: `The ${items.length} browser test${items.length === 1 ? '' : 's'} the earlier scan did not finish`, items };
+    } else {
+      const exec = req.body?.executionId && isOpaqueId(req.body.executionId) ? qa.getExecution(req.body.executionId) : undefined;
+      if (req.body?.executionId && (!exec || exec.runId !== prior.id)) return notFound(reply, 'Test result not found in this scan.');
+      const unit = units.get((exec?.unitId ?? req.body?.unitId) as string);
+      if (!unit) return reply.code(400).send({ error: 'Choose a test result or a screen of this scan to rerun.' });
+      if (exec && exec.scope !== 'functional') return reply.code(400).send({ error: 'Only a test run in the browser can be rerun on its own. Rerun the whole scan for file checks.' });
+      focus = exec ? { label: `${exec.definitionId} on ${unit.title}`, items: [{ caseId: exec.definitionId, ...screenOf(unit) }] } : { label: `Every test on ${unit.title}`, items: [screenOf(unit)] };
+    }
     if (prior.config.target.kind === 'package') {
       if (!opts.packages) return reply.code(409).send({ error: 'Uploaded courses cannot be scanned in this setup.' });
       const out = await retestPackageRun({ store, policy, packagesDir: opts.packages.dir, packagePort: opts.packages.port }, prior, focus);
@@ -465,4 +474,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   }
 
   return app;
+}
+
+/** A browser test a stopped scan did not finish: still waiting or running, stopped by an error, or skipped for lack of time. */
+function isUnfinished(e: { status: string; reason?: string }): boolean {
+  return e.status === 'pending' || e.status === 'running' || e.status === 'error' || (e.status === 'skipped' && /ran out of time|time limit|stopped/i.test(e.reason ?? ''));
 }

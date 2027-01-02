@@ -233,10 +233,8 @@ export interface ScanConfig {
 export interface RerunFocus {
   /** What was asked for, in plain words, such as "LOG-02 on Topic 3" or "Every test on Topic 3". */
   label: string;
-  /** Test case IDs to run; empty means every case on the screens below. */
-  caseIds: string[];
-  /** Screens to run them on, matched by the course's own ID when there is one, else by title; empty means every screen. */
-  screens: Array<{ title: string; sourceId?: string }>;
+  /** What to run: a test case on a screen, or (with no case) every test on a screen. A screen is matched by the course's own ID when there is one, else by title. */
+  items: Array<{ caseId?: string; title: string; sourceId?: string }>;
 }
 
 export interface CoverageSummary {

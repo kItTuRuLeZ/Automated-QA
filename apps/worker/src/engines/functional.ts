@@ -144,9 +144,7 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
   // A targeted rerun runs only what it was asked to; everything else is left out, not reported.
   const focus = run.config.focus;
   const inFocus = (def: TestDefinition, unit: ContentUnit) =>
-    !focus ||
-    ((focus.caseIds.length === 0 || focus.caseIds.includes(def.id)) &&
-      (focus.screens.length === 0 || focus.screens.some((s) => (s.sourceId && unit.sourceId ? s.sourceId === unit.sourceId : s.title === unit.title))));
+    !focus || focus.items.some((s) => (!s.caseId || s.caseId === def.id) && (s.sourceId && unit.sourceId ? s.sourceId === unit.sourceId : s.title === unit.title));
   const addPlan = (def: TestDefinition, unit: ContentUnit, stateId: string, extra: { instance?: InteractionInstance; rule?: BehaviorRule }) => {
     const e = qa.insertExecution({
       runId: run.id,
