@@ -75,7 +75,7 @@ export function StartPage() {
       res = await api.scanPackage(pkg.id, { acknowledgeLocalExecution: true, ...(baseline ? { baselineRunId: baseline.id } : { launch: 'all' as const }), ...engines });
     } catch (err) {
       // The lesson scanned before is not in this version: the upload is kept, and its page asks which lesson to scan.
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && err.status === 409 && (err.body as { launchChanged?: boolean } | undefined)?.launchChanged) {
         window.location.hash = `#/packages/${pkg.id}`;
         return;
       }

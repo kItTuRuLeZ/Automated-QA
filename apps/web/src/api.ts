@@ -204,6 +204,7 @@ export const api = {
   findingHistory: (findingId: string) => request<Array<{ at: string; actor: string; from: string; to: string; assignee?: string; reason?: string }>>('GET', `/api/findings/${encodeURIComponent(findingId)}/history`),
   retestRun: (runId: string) => request<ScanRun>('POST', `/api/runs/${encodeURIComponent(runId)}/retest`, {}),
   /** Runs one test result, or every test on one screen, again as a new scan linked to this one. */
+  unfinishedTests: (runId: string) => request<{ count: number }>('GET', `/api/runs/${encodeURIComponent(runId)}/unfinished`),
   rerun: (runId: string, target: { executionId: string } | { unitId: string } | { unfinished: true }) => request<ScanRun>('POST', `/api/runs/${encodeURIComponent(runId)}/rerun`, target),
   compareRuns: (runId: string, withId: string) => request<RunComparisonView>('GET', `/api/runs/${encodeURIComponent(runId)}/compare?with=${encodeURIComponent(withId)}`),
   runReport: (runId: string) => request<RunReport>('GET', `/api/runs/${encodeURIComponent(runId)}/report`),

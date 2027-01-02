@@ -174,7 +174,7 @@ function ProblemRow({ issue: i, where, reason, blocker }: { issue: Issue; where?
  * list. Things to check by hand are folded into one section, grouped by screen with a one-line reason. What was not
  * checked and how the scan went sit behind sections that open on demand, so the page stays short.
  */
-export function SimpleSummary({ focusLabel, coverageUnavailable, runId, projectId, packageId, baselineRunId, status, statusDetail, explored, recorded, coverage, unitNoun, report: r, onShowTechnical }: { runId: string; projectId: string; packageId?: string; baselineRunId?: string; status: RunStatus; statusDetail?: string; explored: boolean; recorded: boolean; coverage?: CoverageSummary; unitNoun?: { singular: string; plural: string }; report: RunReport; onShowTechnical: () => void; coverageUnavailable?: boolean; focusLabel?: string }) {
+export function SimpleSummary({ browserTests, focusLabel, coverageUnavailable, runId, projectId, packageId, baselineRunId, status, statusDetail, explored, recorded, coverage, unitNoun, report: r, onShowTechnical }: { runId: string; projectId: string; packageId?: string; baselineRunId?: string; status: RunStatus; statusDetail?: string; explored: boolean; recorded: boolean; coverage?: CoverageSummary; unitNoun?: { singular: string; plural: string }; report: RunReport; onShowTechnical: () => void; coverageUnavailable?: boolean; focusLabel?: string; browserTests?: boolean }) {
   const list = actionable(r);
   const fix = list.filter((i) => i.action === 'fix').length;
   const check = list.length - fix;
@@ -222,7 +222,7 @@ export function SimpleSummary({ focusLabel, coverageUnavailable, runId, projectI
 
       {baselineRunId && <SinceLastVersion runId={runId} baselineRunId={baselineRunId} />}
 
-      <RunActions runId={runId} projectId={projectId} packageId={packageId} canRetest={canRetest} canFinish={status === 'partial' || status === 'cancelled'} />
+      <RunActions runId={runId} projectId={projectId} packageId={packageId} canRetest={canRetest} canFinish={Boolean(browserTests) && (status === 'partial' || status === 'cancelled')} />
 
       <section aria-labelledby="fix-h" className="simple-fix">
         <h2 id="fix-h">Fix these {fixes.length > 0 && <span className="muted">· {fixes.length}</span>}</h2>

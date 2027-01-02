@@ -113,6 +113,14 @@ describe('comparing two scans of a course', () => {
     expect(statusOf(compareRuns(h.store, unfinished.id, run({ findings: [{ fp: FP(8), rule: 'RUN-002' }] }).id), FP(8))).toMatchObject({ status: 'not_retested' });
   });
 
+  it('a check the earlier scan ran on one screen only (a targeted rerun) does not make findings on other screens new', () => {
+    const b = run({ passed: [{ rule: 'RUN-002', screen: 1 }] });
+    const a = run({ findings: [{ fp: FP(5), rule: 'RUN-002', screen: 1 }, { fp: FP(6), rule: 'RUN-002', screen: 2 }] });
+    const c = compareRuns(h.store, b.id, a.id)!;
+    expect(statusOf(c, FP(5))).toMatchObject({ status: 'new' });
+    expect(statusOf(c, FP(6))).toMatchObject({ status: 'not_retested', reason: expect.stringMatching(/did not run this check/) });
+  });
+
   it('reads earlier to later whichever order it is asked in', () => {
     const b = before();
     const a = run({ second: 'none', findings: [{ fp: FP(4), rule: 'RUN-002' }], passed: [{ rule: 'FUN-001', key: 'tab-a' }] });

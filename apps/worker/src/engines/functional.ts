@@ -279,9 +279,14 @@ export async function runFunctionalTests(input: FunctionalInput): Promise<{ chec
   // A rerun item that matched nothing (the screen was not reached, or the test did not apply there) is reported, so a rerun
   // that ran nothing can never look clean.
   if (focus) {
-    const missed = focus.items.filter((s) => !planned.some((p) => (!s.caseId || s.caseId === p.def.id) && sameScreen(s, p.unit)));
+    // Every result recorded for this run counts, not only the tests that will run: shared-control copies, blocked rules and
+    // not-applicable results are answers too.
+    const unitById = new Map(allUnits.map((u) => [u.id, u]));
+    const recorded = qa.currentExecutions(run.id).map((e) => ({ caseId: e.definitionId, unit: e.unitId ? unitById.get(e.unitId) : undefined }));
+    const missed = focus.items.filter((s) => !recorded.some((r) => r.unit && (!s.caseId || s.caseId === r.caseId) && sameScreen(s, r.unit)));
     for (const s of missed) {
-      checks.push(check('FUN-001' as never, 'not_tested', 0, [], { reason: 'state_unreachable', reasonDetail: `The rerun could not run ${s.caseId ?? 'the tests'} on "${s.title}": ${units.some((u) => sameScreen(s, u)) ? 'the test did not apply to that screen this time' : 'that screen was not reached this time'}.` }));
+      const ruleCase = s.caseId && input.rules.some((r) => r.id === s.caseId || (r as { caseId?: string }).caseId === s.caseId);
+      checks.push(check(ruleCase ? 'FUN-002' : 'FUN-001', 'not_tested', 0, [], { reason: 'state_unreachable', reasonDetail: `The rerun could not run ${s.caseId ?? 'the tests'} on "${s.title}": ${units.some((u) => sameScreen(s, u)) ? 'the test did not apply to that screen this time' : 'that screen was not reached this time'}.` }));
     }
   }
 

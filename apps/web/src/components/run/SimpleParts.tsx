@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Severity } from '@cqa/shared';
 import { api, type RunComparisonView, type RunReport } from '../../api';
 import { useLoader } from '../ui';
@@ -104,6 +104,16 @@ export function SinceLastVersion({ runId, baselineRunId }: { runId: string; base
  */
 export function RunActions({ runId, projectId, packageId, canRetest, canFinish }: { runId: string; projectId: string; packageId?: string; canRetest: boolean; canFinish?: boolean }) {
   const [busy, setBusy] = useState<string>();
+  // Offered only when the scan really left browser tests unfinished.
+  const [unfinished, setUnfinished] = useState(0);
+  useEffect(() => {
+    if (!canFinish) return;
+    let live = true;
+    api.unfinishedTests(runId).then((r) => live && setUnfinished(r.count)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [runId, canFinish]);
   const [error, setError] = useState<string>();
   const [file, setFile] = useState<File>();
   const [trusted, setTrusted] = useState(false);
@@ -162,9 +172,9 @@ export function RunActions({ runId, projectId, packageId, canRetest, canFinish }
           {busy === 'retest' ? 'Starting…' : 'Retest this version'}
         </button>
       )}
-      {canFinish && (
+      {canFinish && unfinished > 0 && (
         <button type="button" className="btn" disabled={Boolean(busy)} onClick={finish}>
-          {busy === 'finish' ? 'Starting…' : 'Finish the unfinished tests'}
+          {busy === 'finish' ? 'Starting…' : `Finish the ${unfinished} unfinished test${unfinished === 1 ? '' : 's'}`}
         </button>
       )}
       {packageId && canRetest && (

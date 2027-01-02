@@ -405,6 +405,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.code(201).send(store.createRun(config, url, prior.id));
   });
 
+  // How many browser tests a scan left unfinished, so the report offers to finish them only when there are some.
+  app.get<{ Params: { id: string } }>('/api/runs/:id/unfinished', async (req, reply) => {
+    const run = isOpaqueId(req.params.id) ? store.getRun(req.params.id) : undefined;
+    if (!run) return notFound(reply, 'Scan not found.');
+    const qa = new QaStore(store.db);
+    const units = new Set(qa.listUnits(run.id).map((u) => u.id));
+    return { count: qa.currentExecutions(run.id).filter((e) => e.scope === 'functional' && e.unitId && units.has(e.unitId) && isUnfinished(e)).length };
+  });
+
   // A targeted rerun: one test on one screen, or every test on one screen, run again as a new scan linked to this one.
   // With "unfinished", it runs the browser tests a stopped scan left unfinished, and nothing it already finished.
   app.post<{ Params: { id: string }; Body: { executionId?: string; unitId?: string; unfinished?: boolean } }>('/api/runs/:id/rerun', async (req, reply) => {
@@ -419,7 +428,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const units = new Map(qa.listUnits(prior.id).map((u) => [u.id, u]));
     const screenOf = (u: { title: string; sourceId?: string; order: number }) => ({ title: u.title, ...(u.sourceId ? { sourceId: u.sourceId } : { order: u.order }) });
     let focus: NonNullable<ScanConfig['focus']>;
-    if (req.body?.unfinished) {
+    if (req.body?.unfinished === true) {
       const left = qa.currentExecutions(prior.id).filter((e) => e.scope === 'functional' && e.unitId && units.has(e.unitId) && isUnfinished(e));
       if (!left.length) return reply.code(400).send({ error: 'This scan left no browser test unfinished. To check everything again, retest the whole scan.' });
       const items = [...new Map(left.map((e) => [`${e.definitionId}|${e.unitId}`, { caseId: e.definitionId, ...screenOf(units.get(e.unitId!)!) }])).values()];

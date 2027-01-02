@@ -132,13 +132,20 @@ describe('finish what a stopped scan left unfinished', () => {
   it('runs only the tests the scan did not finish, and refuses when nothing was left', async () => {
     const { run } = await firstScan('');
     expect((await post(`/api/runs/${run.id}/rerun`, { unfinished: true })).statusCode).toBe(400);
+    const count = async () => (await app.inject({ method: 'GET', url: `/api/runs/${run.id}/unfinished`, headers: { host: HOST } })).json().count;
+    expect(await count()).toBe(0); // so the report does not offer to finish anything
+    // A value that is not exactly true is not a request to finish unfinished tests.
+    expect((await post(`/api/runs/${run.id}/rerun`, { unfinished: 'yes' })).statusCode).toBe(400);
     // As a worker that stopped mid-test leaves it: the test that was running becomes an error.
     const e = qa.currentExecutions(run.id).find((x) => x.definitionId === 'LOG-03')!;
     qa.updateExecution(e.id, { status: 'error', reason: 'The worker stopped before this scan finished.' });
+    expect(await count()).toBe(1);
     const again = await rerun(run.id, { unfinished: true });
     expect(again.config.focus?.label).toMatch(/did not finish/);
     const execs = qa.currentExecutions(again.id);
     expect([...new Set(execs.map((x) => x.definitionId))]).toEqual(['LOG-03']);
     expect(execs[0]!.status).toBe('passed');
+    // It found its test, so it reports nothing as not tested.
+    expect(h.store.listCheckResults(again.id).filter((c) => c.outcome === 'not_tested' && /rerun could not run/.test(c.reasonDetail ?? ''))).toEqual([]);
   });
 });
